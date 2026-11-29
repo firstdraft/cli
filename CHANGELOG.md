@@ -9,6 +9,15 @@ carry no release status. The `v<version>` tag and npm show whether a version is 
 Entries start with the first version prepared after this file was added, and earlier versions have none. The
 repository's [tags](https://github.com/firstdraft/cli/tags) identify the source of each published version.
 
+## 0.12.2
+
+- `firstdraft sketches publish` now uploads the working Plan, screen HTML and declared assets. The Project
+  displays each screen at the reviewer’s chosen width. Chrome is no longer required on the computer that publishes.
+  Declare each HTML screen and all of its local assets in `sketches/board.json` and keep the files for Compile.
+- Fresh publications require live screen support, introduced in API contract 0.10.2. Other CLI commands keep
+  their API 0.10.x range and Plan format 0.24. An interrupted publication can still replay its original request,
+  including a capture created by an earlier CLI.
+
 ## 0.12.1
 
 - Run `firstdraft sketches publish` in a hosted interview or in a Project that already has a pushed Plan.

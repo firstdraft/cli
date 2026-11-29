@@ -1,6 +1,6 @@
 {
   "name": "@firstdraft.com/cli",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "description": "Command-line interface for First Draft",
   "license": "MIT",
   "type": "module",
@@ -55,7 +55,6 @@
     "minimatch": "^11.0.5"
   },
   "dependencies": {
-    "jsonc-parser": "3.3.1",
-    "playwright-core": "1.65.1"
+    "jsonc-parser": "3.3.1"
   }
 }

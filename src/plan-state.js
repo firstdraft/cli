@@ -486,7 +486,7 @@ function arraysEqual(left, right) {
 }
 
 /**
- * Serialize hosted writes from capture through durable local receipt. A response
+ * Serialize hosted writes from source preparation through durable local receipt. A response
  * can arrive after a later writer commits, even when the Plan digest repeats.
  * @template T
  * @param {string} directory @param {() => Promise<T>} update

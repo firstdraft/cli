@@ -64,7 +64,7 @@ if (result.status !== 0) {
     "src/review-theme.js",
     "src/root-output.js",
     "src/service-client.js",
-    "src/sketch-capture.js",
+    "src/sketch-sources.js",
     "src/uuid-v7.js",
     "src/version.js",
   ]);

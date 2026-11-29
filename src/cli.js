@@ -5259,7 +5259,7 @@ async function runSketchCommand({
   const subcommand = start ? "start" : "publish";
   const group = start ? "project" : "sketches";
   const command = `firstdraft ${group} ${subcommand}`;
-  const help = `Usage: ${command} [--staging]${start ? "" : " [--after <revision> --head <sha256>]"}\n${start ? "Create or reopen this directory's hosted Project before drafting its Plan." : "Capture sketches/board.json and publish its screens with the local Foundation Plan."}\n`;
+  const help = `Usage: ${command} [--staging]${start ? "" : " [--after <revision> --head <sha256>]"}\n${start ? "Create or reopen this directory's hosted Project before drafting its Plan." : "Publish the screen files declared in sketches/board.json with the local Foundation Plan."}\n`;
   if (argv[1] !== subcommand)
     return runCommandGroup(
       { argv: argv.slice(1), stdout, stderr },
@@ -5321,7 +5321,6 @@ async function runSketchCommand({
       start
         ? startProject({ cwd: cwd ?? getCwd(), ...auth })
         : publishSketches({
-            publicFetch: service.fetch(fetchFunction),
             throwIfStopped: service.throwIfStopped,
             cwd: cwd ?? getCwd(),
             ...auth,
