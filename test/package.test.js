@@ -38,7 +38,6 @@ test("package metadata preserves the audited runtime boundary", () => {
 
   assert.deepEqual(metadata.dependencies, {
     "jsonc-parser": "3.3.1",
-    "playwright-core": "1.65.1",
   });
   for (const property of [
     "optionalDependencies",

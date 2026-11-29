@@ -21,10 +21,10 @@ remain human-readable text on standard error with exit 2. Unexpected programming
 
 ## Screen review recovery
 
-When a screen capture fails, the detail gives its screen ID and viewport dimensions. Correct the indicated Plan
-binding, image, asset URL, or layout and publish again.
+If the service does not advertise live screen files, update it to API 0.10.2 or a later patch on that API line. The CLI
+stops before uploading a new board. A pending publication replays its saved request.
 
-`sketch_review_failed` describes a Project-start, capture, publication or reviewed-source problem. Retry an interrupted
+`sketch_review_failed` describes a Project-start, publication or reviewed-source problem. Retry an interrupted
 start from the same directory. A fresh publication refused with a client error other than an HTTP 408 clears its
 pending request. Correct the rejected draft or login, or wait for the rate limit, then publish again.
 
@@ -60,13 +60,13 @@ The service problem appears in `response` when the CLI can verify its shape:
   requested review and Plan. Inspect the current revision and Head, reconcile and publish any changes, and obtain
   approval for the revision before passing it to `plan compile --revision`. When graph versions differ, the Plan
   passed through another generation even if its current bytes match an older review.
-- `422 invalid_review_theme` in `sketch_review_failed` means the service could not preview the working Plan’s
-  `application.appearance.web_theme`. Set all three presets together when using them, and use supported tokens
-  and values for overrides. Correct the theme in the Plan and run `firstdraft sketches publish` again.
+- A CLI that publishes captured images can receive `422 invalid_review_theme` when previewing the working Plan.
+  Correct the presets or override tokens in `application.appearance.web_theme` and publish again.
 - `422 invalid_sketch_review` in `sketch_review_failed` means the service rejected the review bundle. Read
-  `response.detail`, correct the indicated board, capture or reference, and publish the corrected draft. A rejected Plan can instead return `response.diagnostics`; use those to fix the Plan.
+  `response.detail`. If a file is missing, add the referenced local asset to `sketches/board.json` or correct the
+  path in the indicated screen or stylesheet. Correct the draft and publish again. A rejected Plan can instead return `response.diagnostics`; use those to fix the Plan.
 - `413 sketch_quota_reached` in `sketch_review_failed` means the Project reached its stored review limit. A
-  smaller capture may fit if only the stored byte budget is limiting it. At the revision-count limit, continue
+  smaller source bundle may fit if only the stored byte budget is limiting it. At the revision-count limit, continue
   the walkthrough using local HTML.
 
 Restore missing approved source from the planning folder or review a reconstruction. When an older service lacks
@@ -343,7 +343,7 @@ again. First Draft refuses to resolve an item that is still resolved, with `main
 
 | Commands                                                   | `error`                                                                                            | Exit | Meaning                                                                                                                      |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---: | ---------------------------------------------------------------------------------------------------------------------------- |
-| Hosted screens commands and reviewed source handoff        | `sketch_review_failed`                                                                             |    1 | Repair the Project, capture, publication or source handoff ([recovery](#screen-review-recovery)).                            |
+| Hosted screens commands and reviewed source handoff        | `sketch_review_failed`                                                                             |    1 | Repair the Project, publication or source handoff ([recovery](#screen-review-recovery)).                                     |
 | Any leaf command                                           | `invalid_arguments`                                                                                |    2 | Syntax was invalid; no request was made.                                                                                     |
 | Network commands except `logout`                           | `update_required`, `api_contract_unsupported`                                                      |    1 | First Draft needs a newer plugin or CLI, or serves another API contract ([recovery](#update-and-limit-errors)).              |
 | Network commands except `logout`                           | `rate_limited`                                                                                     |    1 | First Draft refused a request at a limit; `retry_at` says when to try again.                                                 |

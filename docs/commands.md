@@ -8,41 +8,41 @@ login in one command or in two steps that an agent runs, local Foundation Plan
 initialization, hosted Project creation and screen review, local application-key and UUID generation, conditional whole-document push, whole-graph analysis
 status polling, direct Compile-and-materialize, retained-Compilation inspection and
 cancellation, the account's report setting, progress and failure reports, notes, and maintenance-item listing,
-inspection, resolution, deferral, and owner questions. It requires API contract `0.10.0` or a later patch on the same minor line. The [changelog](https://github.com/firstdraft/cli/blob/main/CHANGELOG.md) describes each version.
+inspection, resolution, deferral, and owner questions. The CLI accepts service API 0.10.x. Fresh live screen publication requires API 0.10.2 or a later patch on that line. The [changelog](https://github.com/firstdraft/cli/blob/main/CHANGELOG.md) describes each version.
 [What the CLI sends](#what-the-cli-sends) lists every request and what it carries.
 
 ## Command map
 
-| Command                               | Network | Purpose                                                                   |
-| ------------------------------------- | ------- | ------------------------------------------------------------------------- |
-| `firstdraft start`                    | Yes     | Check versions, login, and reports before other work                      |
-| `firstdraft project start`            | Yes     | Create or reopen the owner’s Project before a Plan                        |
-| `firstdraft sketches publish`         | Yes     | Capture the selected local screens and publish them with the working Plan |
-| `firstdraft plan init`                | No      | Create an empty local Foundation Plan and Project identity                |
-| `firstdraft generate application-key` | No      | Preview deterministic name-to-key derivation                              |
-| `firstdraft generate uuid`            | No      | Generate one or more Foundation Plan subject identities                   |
-| `firstdraft login`                    | Yes     | Approve the CLI in a browser and save a token for an origin               |
-| `firstdraft login --no-wait`          | Yes     | Start a device login for an agent and exit                                |
-| `firstdraft login --finish`           | Yes     | Finish that device login once the person approved                         |
-| `firstdraft logout`                   | Yes     | Revoke and remove the saved token for an origin                           |
-| `firstdraft plan push`                | Yes     | Conditionally submit the exact whole Plan                                 |
-| `firstdraft plan status`              | Yes     | Read or wait for the current whole-graph analysis                         |
-| `firstdraft plan setup`               | Yes     | Read the reviewed Plan’s setup steps and their Project link               |
-| `firstdraft plan compile`             | Yes     | Compile the Plan or approved review into the current folder               |
-| `firstdraft compilation status`       | Yes     | Inspect a retained Compilation by ID                                      |
-| `firstdraft compilation download`     | Yes     | Verify and materialize a successful retained Compilation                  |
-| `firstdraft compilation cancel`       | Yes     | Cancel a queued or running Compilation by ID                              |
-| `firstdraft account`                  | Yes     | Show whether the account sends reports                                    |
-| `firstdraft report progress`          | Yes     | Print, then send, how far a generated application has come                |
-| `firstdraft report failure`           | Yes     | Print, then send, an unexpected failure in generated code                 |
-| `firstdraft note unstated_request`    | Yes     | Print, then send, a request the Plan could not state                      |
-| `firstdraft note unclear_guidance`    | Yes     | Print, then send, a Skill page or diagnostic that was unclear             |
-| `firstdraft note wrong_output`        | Yes     | Print, then send, analysis or generated code that was wrong               |
-| `firstdraft maintain`                 | Yes     | List a deployed Environment's open items                                  |
-| `firstdraft maintain show`            | Yes     | Read one item with its evidence                                           |
-| `firstdraft maintain resolve`         | Yes     | Resolve one item with a reason                                            |
-| `firstdraft maintain defer`           | Yes     | Set one item aside until a time                                           |
-| `firstdraft maintain ask-owner`       | Yes     | Record a question for the owner about one item                            |
+| Command                               | Network | Purpose                                                               |
+| ------------------------------------- | ------- | --------------------------------------------------------------------- |
+| `firstdraft start`                    | Yes     | Check versions, login, and reports before other work                  |
+| `firstdraft project start`            | Yes     | Create or reopen the owner’s Project before a Plan                    |
+| `firstdraft sketches publish`         | Yes     | Read the declared screen files and publish them with the working Plan |
+| `firstdraft plan init`                | No      | Create an empty local Foundation Plan and Project identity            |
+| `firstdraft generate application-key` | No      | Preview deterministic name-to-key derivation                          |
+| `firstdraft generate uuid`            | No      | Generate one or more Foundation Plan subject identities               |
+| `firstdraft login`                    | Yes     | Approve the CLI in a browser and save a token for an origin           |
+| `firstdraft login --no-wait`          | Yes     | Start a device login for an agent and exit                            |
+| `firstdraft login --finish`           | Yes     | Finish that device login once the person approved                     |
+| `firstdraft logout`                   | Yes     | Revoke and remove the saved token for an origin                       |
+| `firstdraft plan push`                | Yes     | Conditionally submit the exact whole Plan                             |
+| `firstdraft plan status`              | Yes     | Read or wait for the current whole-graph analysis                     |
+| `firstdraft plan setup`               | Yes     | Read the reviewed Plan’s setup steps and their Project link           |
+| `firstdraft plan compile`             | Yes     | Compile the Plan or approved review into the current folder           |
+| `firstdraft compilation status`       | Yes     | Inspect a retained Compilation by ID                                  |
+| `firstdraft compilation download`     | Yes     | Verify and materialize a successful retained Compilation              |
+| `firstdraft compilation cancel`       | Yes     | Cancel a queued or running Compilation by ID                          |
+| `firstdraft account`                  | Yes     | Show whether the account sends reports                                |
+| `firstdraft report progress`          | Yes     | Print, then send, how far a generated application has come            |
+| `firstdraft report failure`           | Yes     | Print, then send, an unexpected failure in generated code             |
+| `firstdraft note unstated_request`    | Yes     | Print, then send, a request the Plan could not state                  |
+| `firstdraft note unclear_guidance`    | Yes     | Print, then send, a Skill page or diagnostic that was unclear         |
+| `firstdraft note wrong_output`        | Yes     | Print, then send, analysis or generated code that was wrong           |
+| `firstdraft maintain`                 | Yes     | List a deployed Environment's open items                              |
+| `firstdraft maintain show`            | Yes     | Read one item with its evidence                                       |
+| `firstdraft maintain resolve`         | Yes     | Resolve one item with a reason                                        |
+| `firstdraft maintain defer`           | Yes     | Set one item aside until a time                                       |
+| `firstdraft maintain ask-owner`       | Yes     | Record a question for the owner about one item                        |
 
 ## Hosted screens
 
@@ -71,25 +71,19 @@ Write the ordered screen list to `sketches/board.json`. Paths are relative to `s
 
 List the Plan development-record UUIDs shown on a screen in `sample_keys` and related Plan subject UUIDs in
 `plan_subjects`. Both lists default to empty. Use `data-plan-pointer` with an RFC 6901 JSON Pointer to put a scalar value from the exact
-working Plan into an element's text during capture. Keep readable fallback text for directly opening the HTML.
-Use an optional element key, such as `data-sketch-key="nominee-arrival"`, for a card or control you want to recognize
-across layout changes. Keys of 1–80 ASCII letters, digits, underscores and hyphens must start with a letter or digit.
-Use visible text, `aria-label`, or `data-sketch-label` to name it. Services that support element selectors also make
-unmarked elements selectable. Their references carry a CSS selector verified against the reviewed file.
-An inline SVG is selectable as a whole. Give an individual chart bar its own key when it should be a separate target.
-The pointer passes through elements styled with `pointer-events: none` and through inert subtrees. Older services
-offer element selection for keyed elements only.
+working Plan into an element's text when the service renders the screen. Keep readable fallback text for directly opening the HTML.
+Use an optional stable element key such as `data-sketch-key="nominee-arrival"` for feedback across revisions.
 
-Run `firstdraft sketches publish` with Google Chrome installed (or set `FIRSTDRAFT_CHROME_PATH` to its executable).
-When the working Plan still matches the captured draft, an accepted publication writes the selected browser theme to `application.appearance.web_theme.overrides` in the working Plan. An existing Plan preset takes precedence over the Project preset. With no pending selection, capture renders the working Plan’s presets and overrides. Capture applies the theme stylesheet and packaged fonts to desktop and mobile screens. Retrying a pending publication reuses the saved Plan and images. If the Plan changed after capture, the result includes `published_web_theme` to reconcile with the current draft.
+API contract 0.10.2 introduced live screen publication. Before uploading source, the CLI checks for
+`FirstDraft-Screen-Source-Files: 1` on the service’s review theme response.
+Run `firstdraft sketches publish` to send the exact Plan, declared screen HTML and declared assets to the Project.
+Use distinct paths relative to `sketches/` for each screen and asset. Assets may be CSS, PNG, JPEG, WebP, SVG or
+WOFF2. A publication supports up to 32 screens, 512 files and a 24 MiB request. The Project displays the HTML
+at the reviewer’s chosen width. Use local asset paths and ordinary links to other declared screen files.
 
-The CLI serves the declared local assets to a private browser context, captures each screen at 1280 × 800 and
-390 × 844 CSS pixels, and sends the exact Plan text with PNGs, thumbnails, element labels and bounds. When the service
-supports linked screens, ordinary anchors to other declared screen files also publish their destination screen ID and
-visible rectangle for each device. Services supporting element selectors also receive tag names, labels, optional roles and authored keys, CSS paths and visible bounds for the elements in each capture. Use suitable
-examples in the Plan and screens before publishing. Captures support up to 32 screens, 8192 pixels of scroll height
-per viewport, and 24 MiB for the request. Capture loads offscreen images, settles CSS animations and clips selectable elements to their visible area. Browser policy violations or undeclared assets stop capture. Supply eligible local assets in the manifest and use static markup for any scripted rendering. The capture context uses a light color scheme, en-US locale and UTC. Editable HTML, CSS, fonts and images stay local. If Chrome or hosting
-is unavailable, open the local HTML screens to continue the conversation.
+An accepted publication writes a pending theme selection to `application.appearance.web_theme` in the working Plan.
+An authored preset takes precedence over the Project preset. If the Plan changed during publication, the result
+includes `published_web_theme` for reconciliation. Retrying a pending publication sends the exact saved request.
 
 Record the returned review ID with the owner's feedback. After separate Compile approval, run
 `firstdraft plan compile --revision <approved-id>`, optionally with `--output <absent-directory>`. The CLI
@@ -265,7 +259,7 @@ that stable CLI error.
 
 The CLI sends nothing on its own: no telemetry, no background request, and no separate update check. A command sends
 only its own requests, listed under [Service endpoints](#service-endpoints); `plan init`, `generate`, and `--help`
-make none. Each request carries the selected token (except public font downloads and the OAuth requests of `login` and `logout`) and this
+make none. Each request carries the selected token (except the OAuth requests of `login` and `logout`) and this
 header:
 
 ```text
@@ -280,23 +274,23 @@ CLI without the plugin's launcher, such as a direct npm installation, may set th
 
 Beyond the header, a command sends only what it needs:
 
-| Commands                                  | Request content                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `login`, `logout`                         | OAuth parameters; `logout` sends the saved token to revoke it                                                                                                                                                                                                                                                                                                                                                                                           |
-| `start`                                   | An account read, and nothing without a token                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `project start`                           | The reserved Project ID in the request path                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `sketches publish`                        | Project ID for theme selection, the web theme for preview when needed, public catalog font paths, revision ID, previous revision and Head preconditions, exact Plan text and digest, screen names and order, source fingerprints, referenced Plan and sample IDs, viewport PNGs and thumbnails, element labels and bounds, authored IDs, supported element selectors, tags, roles and ancestor keys, and linked screen IDs with their per-device bounds |
-| `plan push`, Plan-only `plan compile`     | The exact local Plan bytes and the saved Head ETag                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `plan compile --revision`                 | The approved revision ID and Plan ETag in request headers, with Project, analysis and Compilation reads. The Plan bytes are already hosted.                                                                                                                                                                                                                                                                                                             |
-| `plan setup`                              | The Project ID and, when supplied, the review ID and workshop context                                                                                                                                                                                                                                                                                                                                                                                   |
-| `plan status`, `compilation *`, `account` | Only the IDs in the request path                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `report progress`, `report failure`       | An account read; with reports on, the report printed just before                                                                                                                                                                                                                                                                                                                                                                                        |
-| `note <kind>`                             | An account read; with reports on, the note printed just before                                                                                                                                                                                                                                                                                                                                                                                          |
-| `maintain`                                | An account read; then the Project and Environment in the request path and `?page=N`                                                                                                                                                                                                                                                                                                                                                                     |
-| `maintain show`                           | Only the Project, Environment, and item IDs in the request path                                                                                                                                                                                                                                                                                                                                                                                         |
-| `maintain resolve`                        | The reason, the cause, and any `--detail` text, whatever the reports choice                                                                                                                                                                                                                                                                                                                                                                             |
-| `maintain defer`                          | The `--until` time                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `maintain ask-owner`                      | The `--question` text, whatever the reports choice                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Commands                                  | Request content                                                                                                                                                                                                                |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `login`, `logout`                         | OAuth parameters; `logout` sends the saved token to revoke it                                                                                                                                                                  |
+| `start`                                   | An account read, and nothing without a token                                                                                                                                                                                   |
+| `project start`                           | The reserved Project ID in the request path                                                                                                                                                                                    |
+| `sketches publish`                        | Project ID for theme selection, revision ID, previous revision and Head preconditions, exact Plan text and digest, screen names and order, declared HTML and asset files and their digests, and referenced Plan and sample IDs |
+| `plan push`, Plan-only `plan compile`     | The exact local Plan bytes and the saved Head ETag                                                                                                                                                                             |
+| `plan compile --revision`                 | The approved revision ID and Plan ETag in request headers, with Project, analysis and Compilation reads. The Plan bytes are already hosted.                                                                                    |
+| `plan setup`                              | The Project ID and, when supplied, the review ID and workshop context                                                                                                                                                          |
+| `plan status`, `compilation *`, `account` | Only the IDs in the request path                                                                                                                                                                                               |
+| `report progress`, `report failure`       | An account read; with reports on, the report printed just before                                                                                                                                                               |
+| `note <kind>`                             | An account read; with reports on, the note printed just before                                                                                                                                                                 |
+| `maintain`                                | An account read; then the Project and Environment in the request path and `?page=N`                                                                                                                                            |
+| `maintain show`                           | Only the Project, Environment, and item IDs in the request path                                                                                                                                                                |
+| `maintain resolve`                        | The reason, the cause, and any `--detail` text, whatever the reports choice                                                                                                                                                    |
+| `maintain defer`                          | The `--until` time                                                                                                                                                                                                             |
+| `maintain ask-owner`                      | The `--question` text, whatever the reports choice                                                                                                                                                                             |
 
 ### Update line and refusals
 
@@ -1047,9 +1041,7 @@ timeout. Each request takes its method and path from one
 | Method | Path                                                                                       | Purpose                              |
 | ------ | ------------------------------------------------------------------------------------------ | ------------------------------------ |
 | `PUT`  | `/v1/projects/{project_id}`                                                                | Start or reopen an owned Project     |
-| `GET`  | `/theme-fonts/{family}/{version}/{asset}`                                                  | Load a packaged public font asset    |
 | `GET`  | `/v1/projects/{project_id}/review-theme`                                                   | Read the selected review theme       |
-| `POST` | `/v1/projects/{project_id}/review-theme/preview`                                           | Render an authored web theme         |
 | `PUT`  | `/v1/projects/{project_id}/sketch-reviews/{revision_id}`                                   | Publish a board and working Plan     |
 | `PUT`  | `/v1/projects/{project_id}/foundation-plan`                                                | Create or replace the Head           |
 | `GET`  | `/v1/projects/{project_id}/analysis`                                                       | Read the Head's current analysis     |
@@ -1071,7 +1063,7 @@ timeout. Each request takes its method and path from one
 | `POST` | `/oauth/device_authorization`                                                              | Start a device-flow login            |
 | `POST` | `/oauth/revoke`                                                                            | Revoke a saved token                 |
 
-`project start` reserves or reopens the Project. A fresh `sketches publish` reads the theme selection, previews the local web theme when needed, loads its public font assets, and sends the captured review and working Plan together. A pending retry sends the saved publication.
+`project start` reserves or reopens the Project. A fresh `sketches publish` reads the theme selection and sends the declared screen files and working Plan together. A pending retry sends the saved publication.
 `plan push` sends the Plan `PUT`, and `plan status` reads the analysis. Plan-only `plan compile` does both, while `--revision` reads analysis for the published Plan. Compile then starts a
 Compilation, polls it, and downloads its artifact.
 `compilation status` reads one retained Compilation. `compilation download` reads it and downloads its artifact.
@@ -1089,7 +1081,7 @@ The first push sends `If-None-Match: *`. Later pushes and the Compilation start 
 `If-Match`. The cancel `POST` sends no precondition header. The resolution, deferral, and owner-question `POST`s send
 a JSON body and no precondition header.
 
-The `/v1` routes require API contract `0.10.0` or a later patch on the same minor line. `API_CONTRACT_RANGE` in `src/service-client.js` declares that range,
+The CLI accepts API contract `0.10.0` or a later patch on the same minor line. A fresh `sketches publish` also checks the live screen capability introduced in API contract `0.10.2`. `API_CONTRACT_RANGE` in `src/service-client.js` declares that range,
 `release/compatibility.json` declares it for the Service's release compatibility check, and
 `test/release-compatibility.test.js` keeps the two equal. The CLI reads `FirstDraft-API-Contract` on every response
 and stops at a Service outside the range, as [update line and refusals](#update-line-and-refusals) describes: with

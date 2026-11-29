@@ -35,10 +35,10 @@ import {
 import { resolveApiUrl } from "./plan-push.js";
 import {
   digest,
-  captureBoard,
+  sourceManifest,
   loadSources,
   SketchError,
-} from "../sketch-capture.js";
+} from "../sketch-sources.js";
 import { publicationTheme } from "../review-theme.js";
 export { SketchError };
 const privateWrite = { flag: "wx", mode: 0o600, flush: true };
@@ -131,7 +131,7 @@ function readReview(cwd, revision) {
     throw new SketchError("Invalid local screen review receipt.");
   return receipt;
 }
-/** @typedef {Options & {capture?:typeof captureBoard, publicFetch?:typeof fetch,throwIfStopped?:()=>void, after?:string, head?:string}} PublishOptions */
+/** @typedef {Options & {throwIfStopped?:()=>void, after?:string, head?:string}} PublishOptions */
 /** @param {PublishOptions} options */
 export async function publishSketches(options) {
   return withPlanStateLock(path.join(options.cwd, ".firstdraft"), () =>
@@ -145,8 +145,6 @@ async function publishCurrentSketches({
   apiUrl,
   fetchFunction,
   hasTokenFor,
-  capture = captureBoard,
-  publicFetch,
   throwIfStopped,
   after,
   head,
@@ -168,12 +166,7 @@ async function publishCurrentSketches({
     const planBytes = readLocalFile(planFile, 1024 * 1024);
     if (!isUtf8(planBytes))
       throw new SketchError("The Foundation Plan must contain valid UTF-8.");
-    const {
-      source: plan_source,
-      theme,
-      includeLinks,
-      includeSelectors,
-    } = await publicationTheme(
+    const { source: plan_source } = await publicationTheme(
       planBytes.toString("utf8"),
       origin,
       state.project_id,
@@ -184,15 +177,8 @@ async function publishCurrentSketches({
       throw new SketchError(
         "The working Foundation Plan exceeds 1 MiB after applying its theme.",
       );
-    const sources = loadSources(cwd);
-    const manifest = await capture(
-      sources,
-      plan_source,
-      theme,
-      publicFetch,
-      includeLinks,
-      includeSelectors,
-    );
+    const sources = loadSources(cwd, true);
+    const manifest = sourceManifest(sources, plan_source);
     throwIfStopped?.();
     const body = JSON.stringify({
       previous_revision_id: previous ?? null,
@@ -207,7 +193,7 @@ async function publishCurrentSketches({
       throw new SketchError("The review bundle exceeds 24 MiB.");
     if (!readLocalFile(planFile, 1024 * 1024).equals(planBytes))
       throw new SketchError(
-        "The working Plan changed during capture. Publish the current draft again.",
+        "The working Plan changed during publication. Publish the current draft again.",
       );
     save(
       pendingFile,
@@ -339,8 +325,8 @@ async function publishCurrentSketches({
   let nextStep;
   if (localPlanChanged)
     nextStep =
-      "The working Plan changed after capture. Reconcile published_web_theme with application.appearance.web_theme in the current draft, then run firstdraft sketches publish again.";
-  else if (replay) {
+      "The working Plan changed after publication began. Reconcile published_web_theme with application.appearance.web_theme in the current draft, then run firstdraft sketches publish again.";
+  else {
     try {
       reviewedSources(cwd, pending.id);
     } catch (error) {
@@ -349,7 +335,7 @@ async function publishCurrentSketches({
       ))
         throw error;
       nextStep =
-        "Recovered the saved publication. The current planning files do not match this review. Run firstdraft sketches publish again to capture and publish the current draft.";
+        "The current planning files differ from this review. Run firstdraft sketches publish again to publish the current draft.";
     }
   }
   return {
