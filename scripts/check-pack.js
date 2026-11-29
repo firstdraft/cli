@@ -61,6 +61,7 @@ if (result.status !== 0) {
     "src/oauth.js",
     "src/plan-compile-progress.js",
     "src/plan-state.js",
+    "src/review-theme.js",
     "src/root-output.js",
     "src/service-client.js",
     "src/sketch-capture.js",

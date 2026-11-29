@@ -1,4 +1,5 @@
-/* global document, scrollX, scrollY, innerWidth, window, IntersectionObserver, getComputedStyle */
+import { captureFonts } from "./review-theme.js";
+/* global document, scrollX, scrollY, innerWidth, innerHeight, SVGGeometryElement, window, IntersectionObserver, getComputedStyle */
 
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
@@ -44,11 +45,11 @@ export function loadSources(cwd) {
         .split("/")
         .every((part) => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(part))
     )
-      throw new SketchError("Sketch paths must be relative to sketches/.");
+      throw new SketchError("Screen paths must be relative to sketches/.");
     const file = path.join(root, name);
     if (realpathSync(file) !== file || !lstatSync(file).isFile())
       throw new SketchError(
-        "Sketch sources must be regular files inside sketches/.",
+        "Screen sources must be regular files inside sketches/.",
       );
     return readFileSync(file);
   }
@@ -107,7 +108,7 @@ export function loadSources(cwd) {
   ]) {
     if (!media.has(path.extname(name)))
       throw new SketchError(
-        "Use HTML, CSS, images or WOFF2 fonts for sketch sources.",
+        "Use HTML, CSS, images or WOFF2 fonts for screen sources.",
       );
     files.set(name, load(name));
   }
@@ -144,8 +145,475 @@ export function bindPlanValues(source) {
   return null;
 }
 
-/** @param {ReturnType<typeof loadSources>} sources @param {string} planSource */
-export async function captureBoard({ board, files }, planSource) {
+/** @typedef {{x:number,y:number,width:number,height:number}} HitRect */
+
+/** @param {{captureHeight:number,destinations:{id:string,source:string}[],includeSelectors:boolean, paintOrders:number[]}} options */
+async function captureHitAreas({
+  captureHeight,
+  destinations,
+  includeSelectors,
+  paintOrders,
+}) {
+  const measured = new Set(
+    document.querySelectorAll(
+      includeSelectors ? "body, body *" : "[data-sketch-key]",
+    ),
+  );
+  /** @type {Map<Element,{target:string,rects:HitRect[]}>} */
+  const anchors = new Map();
+  if (destinations.length) {
+    for (const anchor of document.querySelectorAll("a[href]:not([download])")) {
+      const href = anchor.getAttribute("href")?.trim();
+      if (!href || href.startsWith("#") || anchor.closest("[inert]")) continue;
+      const url = URL.parse(href, document.baseURI);
+      if (
+        url?.origin !== window.location.origin ||
+        url.username ||
+        url.password ||
+        url.pathname === window.location.pathname
+      )
+        continue;
+      const matches = destinations.filter(
+        ({ source }) => "/" + source === url.pathname,
+      );
+      if (matches.length !== 1 || !matches[0]) continue;
+      anchors.set(anchor, { target: matches[0].id, rects: [] });
+      measured.add(anchor);
+      // An inline anchor's own line box can miss an image or tile inside it.
+      for (const descendant of anchor.querySelectorAll("*"))
+        measured.add(descendant);
+    }
+  }
+  const visible = [...measured].filter((el) =>
+    el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+  );
+  if (!visible.length) return { elements: [], links: [] };
+
+  // Expand the root to the full-page capture; Chromium still clips scroll containers.
+  const intersections =
+    await /** @type {Promise<IntersectionObserverEntry[]>} */ (
+      new Promise((resolve) => {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            observer.disconnect();
+            resolve(entries);
+          },
+          {
+            rootMargin: `0px 0px ${captureHeight}px 0px`,
+          },
+        );
+        for (const element of visible) observer.observe(element);
+      })
+    );
+  /** @param {DOMRectReadOnly} bounds @param {DOMRectReadOnly} clip */
+  function rectangle(bounds, clip) {
+    const x = Math.max(
+      0,
+      Math.floor(Math.max(bounds.left, clip.left) + scrollX),
+    );
+    const y = Math.max(0, Math.floor(Math.max(bounds.top, clip.top) + scrollY));
+    const width =
+      Math.min(
+        innerWidth,
+        Math.ceil(Math.min(bounds.right, clip.right) + scrollX),
+      ) - x;
+    const height =
+      Math.min(
+        captureHeight,
+        Math.ceil(Math.min(bounds.bottom, clip.bottom) + scrollY),
+      ) - y;
+    return width > 0 && height > 0 ? { x, y, width, height } : null;
+  }
+  /** @type {Map<Element,DOMRectReadOnly>} */
+  const boundsByNode = new Map(
+    !includeSelectors
+      ? []
+      : intersections
+          .filter(
+            (entry) =>
+              entry.intersectionRect.width && entry.intersectionRect.height,
+          )
+          .map((entry) => [entry.target, entry.intersectionRect]),
+  );
+  if (includeSelectors) {
+    const order = new Map(
+      Array.from(measured, (el, i) => [el, paintOrders[i] ?? 0]),
+    );
+    intersections.sort(
+      (a, b) => (order.get(a.target) ?? 0) - (order.get(b.target) ?? 0),
+    );
+  }
+  const original = /** @type {Window & {screenSource?:Document}} */ (window)
+    .screenSource;
+  const validKey = /^[a-zA-Z0-9][-a-zA-Z0-9_]{0,79}$/;
+  /** @type {WeakMap<Element,number>} */
+  const siblingIndices = new WeakMap();
+  /** @param {Element} node @param {Element} parent */
+  function siblingIndex(node, parent) {
+    if (!siblingIndices.has(node)) {
+      const counts = new Map();
+      for (const child of parent.children) {
+        const type = child.namespaceURI + "/" + child.localName;
+        const index = (counts.get(type) ?? 0) + 1;
+        counts.set(type, index);
+        siblingIndices.set(child, index);
+      }
+    }
+    return siblingIndices.get(node);
+  }
+  /** @param {Element} el */
+  function reference(el) {
+    const steps = [];
+    let node = el;
+    let root = "body";
+    let anchor;
+    while (true) {
+      const key = node.getAttribute("data-sketch-key");
+      if (key && validKey.test(key)) {
+        const keyed = `[data-sketch-key="${key}"]`;
+        if (
+          document.querySelectorAll(keyed).length === 1 &&
+          original?.querySelectorAll(keyed).length === 1
+        ) {
+          root = keyed;
+          if (node !== el) anchor = key;
+          break;
+        }
+      }
+      if (node === document.body) break;
+      const tag = node.localName;
+      if (!node.parentElement || !/^[a-z][a-z0-9-]*$/.test(tag)) return;
+      const index = siblingIndex(node, node.parentElement);
+      steps.unshift(`${tag}:nth-of-type(${index})`);
+      node = node.parentElement;
+    }
+    const selector = [root, ...steps].join(" > ");
+    if (selector.length > 2048) return;
+    const matches = document.querySelectorAll(selector);
+    if (
+      matches.length === 1 &&
+      matches[0] === el &&
+      original?.querySelectorAll(selector).length === 1
+    )
+      return { selector, ...(anchor ? { anchor } : {}) };
+    return undefined;
+  }
+  /** @param {Element} el */
+  function visibleText(el) {
+    const walker = document.createTreeWalker(el, 4);
+    const words = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (
+        !parent ||
+        parent.closest("textarea, select, [contenteditable], svg") ||
+        !boundsByNode.has(parent)
+      )
+        continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const clip = boundsByNode.get(parent);
+      if (
+        clip &&
+        [...range.getClientRects()].some((fragment) =>
+          rectangle(fragment, clip),
+        )
+      )
+        words.push(node.textContent);
+      if (words.join(" ").length >= 256) break;
+    }
+    return words.join(" ").trim();
+  }
+  /** @param {Element} el */
+  function elementLabel(el) {
+    const labelledBy = el
+      .getAttribute("aria-labelledby")
+      ?.trim()
+      .split(/\s+/)
+      .map((id) => document.getElementById(id))
+      .filter((node) => node && boundsByNode.has(node))
+      .map((node) => node && visibleText(node))
+      .join(" ");
+    const labelNode =
+      "labels" in el && /** @type {HTMLInputElement} */ (el).labels?.[0];
+    const label =
+      el.getAttribute("data-sketch-label") ||
+      labelledBy ||
+      el.getAttribute("aria-label") ||
+      (labelNode && visibleText(labelNode)) ||
+      el.getAttribute("alt") ||
+      el.getAttribute("title") ||
+      (el.namespaceURI === "http://www.w3.org/2000/svg" &&
+        el.querySelector(":scope > title")?.textContent) ||
+      visibleText(el) ||
+      el.localName;
+    const normalized = label.replace(/\s+/g, " ").trim() || el.localName;
+    const buffer = new Uint8Array(256);
+    const { read } = new TextEncoder().encodeInto(normalized, buffer);
+    return normalized.slice(0, read);
+  }
+  /** @param {Element} el */
+  function pointerTarget(el) {
+    const style = getComputedStyle(el);
+    if (style.pointerEvents === "none" || el.closest("[inert]")) return false;
+    if (!el.parentElement?.closest("svg")) return true;
+    if (!validKey.test(el.getAttribute("data-sketch-key") ?? "")) return false;
+    if (
+      el instanceof SVGGeometryElement &&
+      ["auto", "visiblepainted", "painted"].includes(
+        style.pointerEvents.toLowerCase(),
+      )
+    )
+      return (
+        style.fill !== "none" ||
+        (style.stroke !== "none" && parseFloat(style.strokeWidth) > 0)
+      );
+    return true;
+  }
+  /** @type {(HitRect & {id?:string|null,label:string,tag?:string,selector?:string,anchor?:string,role?:string,rects?:HitRect[]})[]} */
+  const elements = [];
+  const visibleKeys = new Set();
+  /** @type {Element[]} */
+  const targets = [];
+  for (const { target: el, intersectionRect: bounds } of intersections) {
+    // Chromium's observer can apply foreignObject x/y twice. Its client
+    // rectangle and its SVG parent's observed clip use document coordinates.
+    const foreign =
+      includeSelectors && el.localName === "foreignObject" && el.parentElement;
+    const clip = foreign ? boundsByNode.get(foreign) : bounds;
+    if (!clip?.width || !clip.height) continue;
+    const rect = rectangle(foreign ? el.getBoundingClientRect() : bounds, clip);
+    if (!rect) continue;
+    if (
+      includeSelectors &&
+      document.body.contains(el) &&
+      pointerTarget(el) &&
+      !el.matches("script,style,link,meta,template,noscript,option,optgroup")
+    ) {
+      const ref = reference(el);
+      const id = el.getAttribute("data-sketch-key");
+      if (!ref || (id !== null && (!validKey.test(id) || visibleKeys.has(id))))
+        return {
+          error:
+            "Visible screen elements need uniquely resolvable selectors within 2048 bytes and unique valid authored keys.",
+          elements,
+          links: [],
+        };
+      if (id) visibleKeys.add(id);
+      const fragments = Array.from(el.getClientRects(), (fragment) =>
+        rectangle(fragment, clip),
+      ).filter((fragment) => fragment !== null);
+      const role = el
+        .getAttribute("role")
+        ?.trim()
+        .split(/\s+/)
+        .find((token) => /^[a-z][a-z0-9-]{0,39}$/.test(token));
+      targets.push(el);
+      elements.push({
+        ...rect,
+        ...(role ? { role } : {}),
+        ...ref,
+        ...(id && ref.selector === `[data-sketch-key="${id}"]` ? { id } : {}),
+        tag: el.localName.toLowerCase(),
+        label: elementLabel(el),
+        ...(fragments.length > 1 && fragments.length <= 128
+          ? { rects: fragments }
+          : {}),
+      });
+      if (elements.length > 4096)
+        return {
+          error:
+            "A screen supports at most 4096 visible selectable elements per viewport.",
+          elements,
+          links: [],
+        };
+    } else if (!includeSelectors && el.hasAttribute("data-sketch-key")) {
+      elements.push({
+        id: el.getAttribute("data-sketch-key"),
+        label: (
+          el.getAttribute("data-sketch-label") ||
+          el.getAttribute("aria-label") ||
+          el.textContent ||
+          ""
+        ).trim(),
+        ...rect,
+      });
+    }
+    const anchor = el.closest("a[href]");
+    const link = anchor && anchors.get(anchor);
+    if (
+      !link ||
+      el.closest("[inert]") ||
+      getComputedStyle(el).pointerEvents === "none"
+    )
+      continue;
+    for (const fragment of el.getClientRects()) {
+      const area = rectangle(fragment, bounds);
+      if (area) link.rects.push(area);
+    }
+  }
+  const links = [];
+  for (const { target, rects } of anchors.values()) {
+    /** @type {HitRect[]} */
+    const regions = [];
+    for (const rect of rects.sort(
+      (a, b) => b.width * b.height - a.width * a.height,
+    )) {
+      if (
+        regions.some(
+          (r) =>
+            r.x <= rect.x &&
+            r.y <= rect.y &&
+            r.x + r.width >= rect.x + rect.width &&
+            r.y + r.height >= rect.y + rect.height,
+        )
+      )
+        continue;
+      regions.push(rect);
+      links.push({ target, ...rect });
+    }
+  }
+  if (includeSelectors) {
+    // Layout snapshots group pixels into paint layers. Use actual hit stacks
+    // wherever separate elements overlap or a negative layer crosses its parent.
+    const indexByNode = new Map(targets.map((node, index) => [node, index]));
+    const regions = elements
+      .flatMap((el, i) => (el.rects ?? [el]).map((rect) => ({ ...rect, i })))
+      .sort((a, b) => a.y - b.y);
+    const negative = targets.map(
+      (node) => Number(getComputedStyle(node).zIndex) < 0,
+    );
+    /** @type {Map<string,{x:number,y:number}>} */
+    const points = new Map();
+    let comparisons = 0;
+    // Dense overlapping fragments share a bounded probe budget. Unprobed
+    // pairs keep Chrome's snapshot order.
+    regionPairs: for (const [row, a] of regions.entries()) {
+      for (let j = row + 1; j < regions.length; j++) {
+        const b = regions[j];
+        if (!b || b.y >= a.y + a.height) break;
+        if (++comparisons > 2_000_000 || points.size >= 8192) break regionPairs;
+        const left = Math.max(a.x, b.x);
+        const right = Math.min(a.x + a.width, b.x + b.width);
+        if (a.i === b.i || right <= left) continue;
+        const first = targets[a.i];
+        const second = targets[b.i];
+        if (
+          !first ||
+          !second ||
+          (!negative[a.i] &&
+            !negative[b.i] &&
+            (first.contains(second) || second.contains(first)))
+        )
+          continue;
+        const x = (left + right) / 2;
+        const y = (b.y + Math.min(a.y + a.height, b.y + b.height)) / 2;
+        points.set(x + "," + y, { x, y });
+      }
+    }
+    if (points.size) {
+      const incoming = elements.map(
+        () => new Set(/** @type {number[]} */ ([])),
+      );
+      const outgoing = elements.map(
+        () => new Set(/** @type {number[]} */ ([])),
+      );
+      const initialScroll = {
+        left: scrollX,
+        top: scrollY,
+        behavior: /** @type {const} */ ("instant"),
+      };
+      for (const { x, y } of [...points.values()].sort((a, b) => a.y - b.y)) {
+        if (y < scrollY || y >= scrollY + innerHeight)
+          window.scrollTo({ ...initialScroll, top: Math.floor(y) });
+        if (y < scrollY || y >= scrollY + innerHeight) continue;
+        let above;
+        for (const node of document.elementsFromPoint(
+          x - scrollX,
+          y - scrollY,
+        )) {
+          const index = indexByNode.get(node);
+          if (index === undefined || index === above) continue;
+          const element = elements[index];
+          if (
+            !element ||
+            !(element.rects ?? [element]).some(
+              (r) =>
+                r.x <= x && x < r.x + r.width && r.y <= y && y < r.y + r.height,
+            )
+          )
+            continue;
+          if (above !== undefined) {
+            incoming[above]?.add(index);
+            outgoing[index]?.add(above);
+          }
+          above = index;
+        }
+      }
+      window.scrollTo(initialScroll);
+      const remaining = new Set(elements.keys());
+      const ordered = [];
+      while (remaining.size) {
+        // Retain Chrome's coarse paint order for unrelated targets and for
+        // geometries whose sampled stacks admit no single rectangle ordering.
+        let next;
+        for (const index of remaining) {
+          if (!incoming[index]?.size) {
+            next = index;
+            break;
+          }
+        }
+        next ??= remaining.values().next().value;
+        if (next === undefined) break;
+        remaining.delete(next);
+        const element = elements[next];
+        if (element) ordered.push(element);
+        for (const above of outgoing[next] ?? []) incoming[above]?.delete(next);
+      }
+      return { elements: ordered, links };
+    }
+  }
+  return { elements, links };
+}
+
+// Resolve the layout snapshot's backend IDs to the light DOM elements in query order.
+/** @param {import("playwright-core").CDPSession} session */
+async function readPaintOrders(session) {
+  const { root } = await session.send("DOM.getDocument");
+  const { nodeIds } = await session.send("DOM.querySelectorAll", {
+    nodeId: root.nodeId,
+    selector: "body, body *",
+  });
+  const { documents } = await session.send("DOMSnapshot.captureSnapshot", {
+    computedStyles: [],
+    includePaintOrder: true,
+  });
+  const snapshot = documents[0];
+  if (!snapshot?.nodes.backendNodeId || !snapshot.layout.paintOrders)
+    throw new SketchError("Chrome could not read the screen's paint order.");
+  const { layout, nodes } = snapshot;
+  const ids = /** @type {number[]} */ (
+    layout.nodeIndex.map((index) => nodes.backendNodeId?.[index])
+  );
+  const { nodeIds: painted } = await session.send(
+    "DOM.pushNodesByBackendIdsToFrontend",
+    { backendNodeIds: ids },
+  );
+  const order = new Map(
+    painted.map((id, i) => [id, layout.paintOrders?.[i] ?? 0]),
+  );
+  return nodeIds.map((id) => order.get(id) ?? 0);
+}
+
+/** @param {ReturnType<typeof loadSources>} sources @param {string} planSource @param {import("./review-theme.js").CaptureTheme} [theme] @param {typeof fetch} [publicFetch] @param {boolean} [includeLinks] @param {boolean} [includeSelectors] */
+export async function captureBoard(
+  { board, files },
+  planSource,
+  theme,
+  publicFetch,
+  includeLinks = false,
+  includeSelectors = false,
+) {
   try {
     JSON.parse(planSource);
   } catch (error) {
@@ -179,6 +647,9 @@ export async function captureBoard({ board, files }, planSource) {
       reducedMotion: "reduce",
       serviceWorkers: "block",
     });
+    const fonts = theme && (await captureFonts(theme, publicFetch));
+    /** @type {unknown} */
+    let fontError;
     const blocked = new Set();
     let malformedPath = false;
     await context.route("**/*", async (route) => {
@@ -191,6 +662,34 @@ export async function captureBoard({ board, files }, planSource) {
         malformedPath = true;
         await route.abort();
         return;
+      }
+      if (
+        fonts &&
+        url.origin === "https://theme.invalid" &&
+        !url.search &&
+        route.request().method() === "GET"
+      ) {
+        let body;
+        try {
+          body =
+            fonts.sheets.get(url.pathname) ?? (await fonts.file(url.pathname));
+        } catch (error) {
+          fontError = error;
+        }
+        if (body) {
+          await route.fulfill({
+            body,
+            contentType: url.pathname.endsWith(".css")
+              ? "text/css"
+              : url.pathname.endsWith(".woff2")
+                ? "font/woff2"
+                : "font/woff",
+            headers: {
+              "Access-Control-Allow-Origin": "https://sketch.invalid",
+            },
+          });
+          return;
+        }
       }
       const body =
         url.origin === "https://sketch.invalid" && name !== "board.json"
@@ -205,12 +704,12 @@ export async function captureBoard({ board, files }, planSource) {
         body,
         contentType: media.get(path.extname(name)),
         headers: {
-          "Content-Security-Policy":
-            "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-src 'none'",
+          "Content-Security-Policy": `default-src 'none'; style-src 'self' 'unsafe-inline' ${fonts ? "https://theme.invalid" : ""}; img-src 'self' data:; font-src 'self' ${fonts ? "https://theme.invalid" : ""}; base-uri 'none'; frame-src 'none'`,
         },
       });
     });
     const page = await context.newPage();
+    const session = includeSelectors && (await context.newCDPSession(page));
     await page.addInitScript(() => {
       document.addEventListener("securitypolicyviolation", () => {
         /** @type {Window & {sketchAssetBlocked?: boolean}} */ (
@@ -219,6 +718,7 @@ export async function captureBoard({ board, files }, planSource) {
       });
     });
     async function checkAssets() {
+      if (fontError) throw fontError;
       if (malformedPath)
         throw new SketchError(
           "An asset URL has invalid percent encoding. Correct the path in the screen or its stylesheet.",
@@ -246,6 +746,18 @@ export async function captureBoard({ board, files }, planSource) {
         await page.goto("https://sketch.invalid/" + screen.source, {
           waitUntil: "load",
         });
+        if (theme && fonts) {
+          for (const name of fonts.sheets.keys())
+            await page.addStyleTag({ url: "https://theme.invalid" + name });
+          if (theme.stylesheet)
+            await page.addStyleTag({ content: theme.stylesheet });
+        }
+        if (includeSelectors)
+          await page.evaluate(() => {
+            /** @type {Window & {screenSource?:Document}} */ (
+              window
+            ).screenSource = /** @type {Document} */ (document.cloneNode(true));
+          });
         const bindingError = await page.evaluate(bindPlanValues, planSource);
         if (bindingError) throw new SketchError(bindingError);
         await checkAssets();
@@ -254,6 +766,8 @@ export async function captureBoard({ board, files }, planSource) {
           async () => {
             for (const image of document.images) image.loading = "eager";
             await document.fonts.ready;
+            if ([...document.fonts].some((font) => font.status === "error"))
+              return "invalid-font";
             try {
               await Promise.all(
                 Array.from(document.images)
@@ -280,7 +794,12 @@ export async function captureBoard({ board, files }, planSource) {
           { timeout: 15000 },
         );
         await checkAssets();
-        if ((await readiness.jsonValue()) === "invalid-image")
+        const status = await readiness.jsonValue();
+        if (status === "invalid-font")
+          throw new SketchError(
+            "Chrome could not decode a selected font. Check its declared source.",
+          );
+        if (status === "invalid-image")
           throw new SketchError(
             "Chrome could not decode a visible image. Check that its declared source is a valid image file.",
           );
@@ -324,78 +843,40 @@ export async function captureBoard({ board, files }, planSource) {
         const content_height = fullPage.height;
         if (content_height > 8192 || fullPage.width > width)
           throw new SketchError(
-            "Sketch exceeds its viewport width or 8192px maximum height.",
+            "Screen exceeds its viewport width or 8192px maximum height.",
           );
-        const elements = await page.evaluate(async (captureHeight) => {
-          const keyed = Array.from(
-            document.querySelectorAll("[data-sketch-key]"),
-          ).filter((element) =>
-            element.checkVisibility({
-              visibilityProperty: true,
-              opacityProperty: true,
-            }),
+        const { elements, links, error } = await page.evaluate(
+          captureHitAreas,
+          {
+            captureHeight: content_height,
+            paintOrders: session ? await readPaintOrders(session) : [],
+            includeSelectors,
+            destinations: includeLinks
+              ? board.screens.map(({ id, source }) => ({ id, source }))
+              : [],
+          },
+        );
+        if (error) throw new SketchError(error);
+        if (links.length > 512)
+          throw new SketchError(
+            "A screen supports at most 512 visible links per viewport.",
           );
-          if (!keyed.length) return [];
-
-          // Expand only the root viewport to the full-page capture. Chromium still
-          // clips each element to its scroll containers and transformed ancestors.
-          const intersections =
-            await /** @type {Promise<IntersectionObserverEntry[]>} */ (
-              new Promise((resolve) => {
-                const observer = new IntersectionObserver(
-                  (entries) => {
-                    observer.disconnect();
-                    resolve(entries);
-                  },
-                  {
-                    rootMargin: `0px 0px ${captureHeight}px 0px`,
-                  },
-                );
-                for (const element of keyed) observer.observe(element);
-              })
-            );
-          return intersections
-            .filter(
-              ({ intersectionRect }) =>
-                intersectionRect.width > 0 && intersectionRect.height > 0,
-            )
-            .map(({ target: element, intersectionRect: bounds }) => {
-              const x = Math.max(0, Math.floor(bounds.x + scrollX));
-              const y = Math.max(0, Math.floor(bounds.y + scrollY));
-              return {
-                id: element.getAttribute("data-sketch-key"),
-                label: (
-                  element.getAttribute("data-sketch-label") ||
-                  element.getAttribute("aria-label") ||
-                  element.textContent ||
-                  ""
-                ).trim(),
-                x,
-                y,
-                width:
-                  Math.min(innerWidth, Math.ceil(bounds.right + scrollX)) - x,
-                height:
-                  Math.min(captureHeight, Math.ceil(bounds.bottom + scrollY)) -
-                  y,
-              };
-            })
-            .filter((element) => element.width > 0 && element.height > 0);
-        }, content_height);
         if (
-          elements.length > 512 ||
-          new Set(elements.map((element) => element.id)).size !==
-            elements.length ||
-          elements.some(
-            (element) =>
-              !element.id ||
-              !stableKey.test(element.id) ||
-              !element.label ||
-              element.label.includes("\0") ||
-              Buffer.byteLength(element.label) > 256,
-          )
+          !includeSelectors &&
+          (elements.length > 512 ||
+            new Set(elements.map((element) => element.id)).size !==
+              elements.length ||
+            elements.some(
+              (element) =>
+                !element.id ||
+                !stableKey.test(element.id) ||
+                !element.label ||
+                element.label.includes("\0") ||
+                Buffer.byteLength(element.label) > 256,
+            ))
         )
           throw new SketchError(
-            "Visible sketch elements need unique keys and labels of at most 256 bytes.",
+            "Visible screen elements need unique keys and labels of at most 256 bytes.",
           );
         operation = "rasterizing the screen";
         const png = await page.screenshot({ fullPage: true, timeout: 15000 });
@@ -421,6 +902,7 @@ export async function captureBoard({ board, files }, planSource) {
           height,
           content_height,
           elements,
+          ...(includeLinks ? { links } : {}),
           png_base64: png.toString("base64"),
           thumbnail_base64: thumb.toString("base64"),
         };
@@ -434,10 +916,18 @@ export async function captureBoard({ board, files }, planSource) {
         mobile: await capture(390, 844),
       });
     }
-    return { version: 1, plan_sha256: digest(planSource), screens };
+    return {
+      version: includeSelectors ? 3 : includeLinks ? 2 : 1,
+      plan_sha256: digest(planSource),
+      screens,
+    };
   } catch (error) {
     if (error instanceof SketchError && screenViewport)
-      throw new SketchError(`${screenViewport}: ${error.message}`);
+      throw new SketchError(
+        `${screenViewport}: ${error.message}`,
+        error.status,
+        error.response,
+      );
     if (error instanceof errors.TimeoutError && screenViewport)
       throw new SketchError(
         `${screenViewport}: Chrome timed out while ${operation}.`,

@@ -44,13 +44,13 @@ const PLAN_COMPILE_HELP = `First Draft CLI
 
 Usage:
   firstdraft plan compile
-  firstdraft plan compile --revision <approved-sketch-revision>
+  firstdraft plan compile --revision <approved-screen-revision>
   firstdraft plan compile --output <absent-directory|.>
 
 Options:
       --staging                      Use staging; reject a different saved origin
       --output <absent-directory|.>  Materialize here (default: .)
-      --revision <approved-id>       Compile the approved Sketches revision
+      --revision <approved-id>       Compile the approved screen revision
   -h, --help                         Show help
 
 Environment:
@@ -327,14 +327,17 @@ test("a Compilation record that cannot be written leaves the result and says so"
 
 test("plan compile root output locks before push and releases after invalid analysis", async (context) => {
   if (process.platform === "win32") return context.skip();
-  const cwd = localDirectory(context, PLAN_SOURCE);
+  const cwd = localDirectory(context, PLAN_SOURCE, {
+    api_url: "https://api.example.test",
+    foundation_plan_etag: ETAG,
+  });
   writeFileSync(path.join(cwd, "notes.md"), "design notes\n");
   let compilations = 0;
   const result = await invoke(["plan", "compile", "--output", "."], {
     cwd,
-    planCompilePush: async () => {
+    fetchFunction: async () => {
       assert.equal(existsSync(path.join(cwd, ROOT_TRANSACTION_NAME)), true);
-      return successfulPush();
+      return jsonResponse(acceptedPlanBody(), 200, { ETag: ETAG });
     },
     planCompileReadStatus: async () => ({
       status: 200,

@@ -1,7 +1,7 @@
 {
   "format": "firstdraft.release-compatibility/1",
   "component": "cli",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "requires": {
     "api_contract": [">= 0.10.0", "< 0.11.0"],
     "foundation_plan_formats": ["firstdraft.foundation-plan.sketch/0.24"]

@@ -498,7 +498,7 @@ Usage:
   firstdraft plan setup [--revision <review-id>] [--workshop] [--staging]
 
 Read the Project's setup steps and print the link to the same list in First Draft.
-Use --revision to reopen a specific Sketches review. Without it, First Draft
+Use --revision to reopen a specific screen review. Without it, First Draft
 selects the latest published review or the current Plan for a Plan-only Project.
 Use --workshop when the participant will preview their iPhone app in Revyl.
 `;
@@ -507,13 +507,13 @@ const PLAN_COMPILE_HELP = `First Draft CLI
 
 Usage:
   firstdraft plan compile
-  firstdraft plan compile --revision <approved-sketch-revision>
+  firstdraft plan compile --revision <approved-screen-revision>
   firstdraft plan compile --output <absent-directory|.>
 
 Options:
       --staging                      Use staging; reject a different saved origin
       --output <absent-directory|.>  Materialize here (default: .)
-      --revision <approved-id>       Compile the approved Sketches revision
+      --revision <approved-id>       Compile the approved screen revision
   -h, --help                         Show help
 
 Environment:
@@ -888,7 +888,7 @@ const COMPILATION_CANCEL_INVALID_ARGUMENTS_DETAIL =
 const COMPILATION_LOCAL_INPUT_UNREADABLE_DETAIL =
   "Could not read valid local First Draft state. No network request was made.";
 const COMPILATION_NOT_PUSHED_DETAIL =
-  "The local Project has no accepted Plan. Run 'firstdraft plan push' or publish its Sketches first.";
+  "The local Project has no accepted Plan. Run 'firstdraft plan push' or publish its screens first.";
 const COMPILATION_STATUS_UNAVAILABLE_DETAIL =
   "Could not read the requested Compilation status. This read-only request is safe to retry.";
 const COMPILATION_STATUS_INVALID_DETAIL =
@@ -932,7 +932,7 @@ const MAINTAIN_ASK_OWNER_INVALID_ARGUMENTS_DETAIL =
 const MAINTAIN_LOCAL_INPUT_UNREADABLE_DETAIL =
   "Could not read valid local First Draft state. No network request was made. Run this command from the application's folder, where the CLI reads the Project from .firstdraft/gaps.json or from the state archived at .firstdraft/design, or from the directory whose .firstdraft holds the Project's state.";
 const MAINTAIN_NOT_PUSHED_DETAIL =
-  "The local Project has no accepted Plan. Run 'firstdraft plan push' or publish its Sketches first.";
+  "The local Project has no accepted Plan. Run 'firstdraft plan push' or publish its screens first.";
 const MAINTAIN_REJECTED_DETAIL =
   "First Draft rejected the request; response.code says why. environment_not_found or item_not_found means First Draft found no such Environment or item for this Project and account. item_already_resolved means nothing changed.";
 const MAINTAIN_UNAVAILABLE_DETAIL =
@@ -982,7 +982,7 @@ const NOTE_ACCOUNT_INVALID_RESPONSE_DETAIL =
 const PINNED_LOCAL_INPUT_UNREADABLE_DETAIL =
   "Could not read valid local First Draft state, so nothing was sent. Run the command from the generated application's root after root adoption, or from the Project's directory.";
 const PINNED_NOT_PUSHED_DETAIL =
-  "The local Project has no accepted Plan, so nothing was sent. Run 'firstdraft plan push' or publish its Sketches first.";
+  "The local Project has no accepted Plan, so nothing was sent. Run 'firstdraft plan push' or publish its screens first.";
 
 /**
  * @typedef {object} Writer
@@ -5321,6 +5321,8 @@ async function runSketchCommand({
       start
         ? startProject({ cwd: cwd ?? getCwd(), ...auth })
         : publishSketches({
+            publicFetch: service.fetch(fetchFunction),
+            throwIfStopped: service.throwIfStopped,
             cwd: cwd ?? getCwd(),
             ...auth,
             after: parsed.values.after,
@@ -5371,7 +5373,7 @@ async function runSketchCommand({
       writeJson(stderr, {
         error: "sketch_review_failed",
         detail: isFileSystemError(error)
-          ? "Could not read or save the local sketch files. Check the planning directory and retry."
+          ? "Could not read or save the local screen files. Check the planning directory and retry."
           : error.message,
         ...(error instanceof SketchError && error.status
           ? { status: error.status, response: error.response }
