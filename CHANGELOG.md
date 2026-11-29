@@ -9,6 +9,15 @@ carry no release status. The `v<version>` tag and npm show whether a version is 
 Entries start with the first version prepared after this file was added, and earlier versions have none. The
 repository's [tags](https://github.com/firstdraft/cli/tags) identify the source of each published version.
 
+## 0.12.1
+
+- Run `firstdraft sketches publish` in a hosted interview or in a Project that already has a pushed Plan.
+  Published screens use the selected review theme and its fonts. An authored web theme can be previewed during
+  capture, and a successful publish saves the selected overrides to the working Plan.
+- Link screens with local anchors whose destinations appear on the board. On services that advertise support,
+  the capture records links and element locations at desktop and phone widths so reviewers can navigate the
+  screens and leave feedback on individual elements. Existing board paths and publish commands still work.
+
 ## 0.12.0
 
 - Run `firstdraft plan setup` once the published Plan's analysis is valid to read its setup steps and get the

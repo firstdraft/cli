@@ -60,6 +60,7 @@ export class PlanCompileAnalysisInvalidError extends Error {
 /**
  * @typedef {object} CompilePlanOptions
  * @property {string} cwd
+ * @property {boolean} [holdsRootReservation]
  * @property {string} [reviewedDigest]
  * @property {string} [apiUrl]
  * @property {typeof globalThis.fetch} [fetchFunction]
@@ -116,6 +117,7 @@ export async function compilePlanToDirectory({
     const prepared = await preparePlan({
       cwd,
       reviewedDigest: reviewed?.planSha256,
+      holdsRootReservation: typeof outputTarget !== "string",
       apiUrl,
       fetchFunction,
       fileSystem,
@@ -161,6 +163,7 @@ export async function compilePlanToDirectory({
 async function preparePlan({
   cwd,
   reviewedDigest,
+  holdsRootReservation,
   apiUrl,
   fetchFunction,
   fileSystem,
@@ -180,6 +183,7 @@ async function preparePlan({
   } else {
     const pushed = await push({
       cwd,
+      holdsRootReservation,
       apiUrl,
       fetchFunction,
       fileSystem,

@@ -19,7 +19,7 @@ errors, or unvalidated response bodies. `local_state_not_saved` is the sole exce
 its `recovery_state` is required to repair the accepted ETag locally. Root-level and command-group usage failures
 remain human-readable text on standard error with exit 2. Unexpected programming defects remain loud.
 
-## Sketch review recovery
+## Screen review recovery
 
 When a screen capture fails, the detail gives its screen ID and viewport dimensions. Correct the indicated Plan
 binding, image, asset URL, or layout and publish again.
@@ -41,7 +41,7 @@ publishing before the original submission can be resolved, start a separate Proj
 folder. Copy only the working Plan and `sketches/` there. Publish, share the new Project URL and obtain approval
 for its new revision. The original Project and pending request remain available for recovery.
 
-Hosted Plan pushes, Sketch publications and root adoption reserve the planning folder while they run. Wait for the
+Hosted Plan pushes, subsequent Plan-only pushes, screen publications and root adoption reserve the planning folder while they run. Wait for the
 active command to finish and retry. After a killed hosted writer, check the PID in
 `.firstdraft-root-output/hosted-writer.pid`. Once the process has exited, remove that file and the empty directory.
 A stopped command can leave an empty reservation or an empty PID file. First ensure every writer, Compile and
@@ -60,6 +60,9 @@ The service problem appears in `response` when the CLI can verify its shape:
   requested review and Plan. Inspect the current revision and Head, reconcile and publish any changes, and obtain
   approval for the revision before passing it to `plan compile --revision`. When graph versions differ, the Plan
   passed through another generation even if its current bytes match an older review.
+- `422 invalid_review_theme` in `sketch_review_failed` means the service could not preview the working Plan’s
+  `application.appearance.web_theme`. Set all three presets together when using them, and use supported tokens
+  and values for overrides. Correct the theme in the Plan and run `firstdraft sketches publish` again.
 - `422 invalid_sketch_review` in `sketch_review_failed` means the service rejected the review bundle. Read
   `response.detail`, correct the indicated board, capture or reference, and publish the corrected draft. A rejected Plan can instead return `response.diagnostics`; use those to fix the Plan.
 - `413 sketch_quota_reached` in `sketch_review_failed` means the Project reached its stored review limit. A
@@ -72,8 +75,7 @@ the hosted endpoint, use local HTML for the walkthrough until the service and CL
 ## Project setup recovery
 
 `plan_setup_unavailable` means the read failed. Retry after a network interruption or a temporary service error.
-For `404 setup_not_found`, confirm the revision ID from this Project's `sketches publish` receipt. A new Sketches
-Project needs its first publication. In a Plan-only Project, push the Plan and read Setup without `--revision`.
+For `404 setup_not_found`, confirm the revision ID from this Project's `sketches publish` receipt. A Project started for hosted screen review needs its first publication. In a Plan-only Project, push the Plan and read Setup without `--revision`.
 If a fresh application clone returns `404 project_not_found`, check the origin selected for login and use
 `--staging` when the app belongs to staging.
 
@@ -255,8 +257,8 @@ credential, but it must continue from the retained ID rather than starting anoth
 
 A `422 unsupported_plan_format` in `compilation_start_rejected` means the Project's Head uses an older Plan
 format. Update the local Plan to the format named in `response.detail`. Republish it in the same Project,
-check the new analysis and obtain approval for the updated Plan before compiling. For Sketches, use the new
-revision ID. A previously published sketch review still opens with its original Plan.
+check the new analysis and obtain approval for the updated Plan before compiling. For a screen review, use the new
+revision ID. A previously published screen review still opens with its original Plan.
 
 A Project allows one active Compilation. While one is queued or running, `plan push` and `plan compile` report
 `server_rejected` with First Draft's `409 compilation_active` problem in `response`, because the Plan cannot be
@@ -341,7 +343,7 @@ again. First Draft refuses to resolve an item that is still resolved, with `main
 
 | Commands                                                   | `error`                                                                                            | Exit | Meaning                                                                                                                      |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---: | ---------------------------------------------------------------------------------------------------------------------------- |
-| Hosted Sketches commands and reviewed source handoff       | `sketch_review_failed`                                                                             |    1 | Repair the Project, capture, publication or source handoff ([recovery](#sketch-review-recovery)).                            |
+| Hosted screens commands and reviewed source handoff        | `sketch_review_failed`                                                                             |    1 | Repair the Project, capture, publication or source handoff ([recovery](#screen-review-recovery)).                            |
 | Any leaf command                                           | `invalid_arguments`                                                                                |    2 | Syntax was invalid; no request was made.                                                                                     |
 | Network commands except `logout`                           | `update_required`, `api_contract_unsupported`                                                      |    1 | First Draft needs a newer plugin or CLI, or serves another API contract ([recovery](#update-and-limit-errors)).              |
 | Network commands except `logout`                           | `rate_limited`                                                                                     |    1 | First Draft refused a request at a limit; `retry_at` says when to try again.                                                 |

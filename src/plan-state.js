@@ -499,7 +499,7 @@ export async function withPlanStateLock(directory, update) {
   } catch (error) {
     if (isFileSystemError(error) && error.code === "EEXIST")
       throw new PlanStateBusyError(
-        "Another command is updating this Project, or a root output transaction needs recovery. Retry after the active command finishes. See the CLI's Sketch review recovery instructions if it stopped.",
+        "Another command is updating this Project, or a root output transaction needs recovery. Retry after the active command finishes. See the CLI's Screen review recovery instructions if it stopped.",
       );
     if (isFileSystemError(error))
       throw new PlanStateLocalError(

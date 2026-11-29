@@ -39,6 +39,7 @@ import {
   loadSources,
   SketchError,
 } from "../sketch-capture.js";
+import { publicationTheme } from "../review-theme.js";
 export { SketchError };
 const privateWrite = { flag: "wx", mode: 0o600, flush: true };
 /** @param {string} file @param {unknown} data @param {boolean} [exclusive] */
@@ -99,7 +100,7 @@ export async function startProject({
   const body = await readResponseBody(response);
   if (![200, 201].includes(response.status))
     throw new SketchError(
-      "First Draft could not open the Project. Check the hosted Sketches endpoint and retry in this directory.",
+      "First Draft could not open the Project. Check the service URL and retry in this directory.",
       response.status,
       problem(response, body),
     );
@@ -127,10 +128,10 @@ function readReview(cwd, revision) {
     !receipt.files ||
     !/^[a-f0-9]{64}$/.test(receipt.plan_sha256)
   )
-    throw new SketchError("Invalid local sketch review receipt.");
+    throw new SketchError("Invalid local screen review receipt.");
   return receipt;
 }
-/** @typedef {Options & {capture?:typeof captureBoard, after?:string, head?:string}} PublishOptions */
+/** @typedef {Options & {capture?:typeof captureBoard, publicFetch?:typeof fetch,throwIfStopped?:()=>void, after?:string, head?:string}} PublishOptions */
 /** @param {PublishOptions} options */
 export async function publishSketches(options) {
   return withPlanStateLock(path.join(options.cwd, ".firstdraft"), () =>
@@ -145,31 +146,54 @@ async function publishCurrentSketches({
   fetchFunction,
   hasTokenFor,
   capture = captureBoard,
+  publicFetch,
+  throwIfStopped,
   after,
   head,
 }) {
   const dir = path.join(cwd, ".firstdraft");
   const state = readPlanState({ cwd });
-  if (!state.reserved)
+  if (!state.reserved && !(state.api_url && state.foundation_plan_etag))
     throw new SketchError(
-      "Use firstdraft project start in the hosted interview directory.",
+      "Start a hosted Project or push this Plan once before publishing screens.",
     );
   const origin = resolveApiUrl(apiUrl, state.api_url);
   if (hasTokenFor && !hasTokenFor(origin))
     throw new ApiAuthenticationRequiredError();
   const pendingFile = path.join(dir, "sketch-pending.json");
   const replay = existsSync(pendingFile);
+  const planFile = path.join(dir, "foundation-plan.json");
   if (!replay) {
     const previous = after === "none" ? null : (after ?? readReview(cwd)?.id);
-    const planBytes = readLocalFile(
-      path.join(dir, "foundation-plan.json"),
-      1024 * 1024,
-    );
+    const planBytes = readLocalFile(planFile, 1024 * 1024);
     if (!isUtf8(planBytes))
       throw new SketchError("The Foundation Plan must contain valid UTF-8.");
-    const plan_source = planBytes.toString("utf8");
+    const {
+      source: plan_source,
+      theme,
+      includeLinks,
+      includeSelectors,
+    } = await publicationTheme(
+      planBytes.toString("utf8"),
+      origin,
+      state.project_id,
+      fetchFunction,
+      throwIfStopped,
+    );
+    if (Buffer.byteLength(plan_source) > 1024 * 1024)
+      throw new SketchError(
+        "The working Foundation Plan exceeds 1 MiB after applying its theme.",
+      );
     const sources = loadSources(cwd);
-    const manifest = await capture(sources, plan_source);
+    const manifest = await capture(
+      sources,
+      plan_source,
+      theme,
+      publicFetch,
+      includeLinks,
+      includeSelectors,
+    );
+    throwIfStopped?.();
     const body = JSON.stringify({
       previous_revision_id: previous ?? null,
       expected_plan_sha256:
@@ -181,11 +205,18 @@ async function publishCurrentSketches({
     });
     if (Buffer.byteLength(body) > 24 * 1024 * 1024)
       throw new SketchError("The review bundle exceeds 24 MiB.");
+    if (!readLocalFile(planFile, 1024 * 1024).equals(planBytes))
+      throw new SketchError(
+        "The working Plan changed during capture. Publish the current draft again.",
+      );
     save(
       pendingFile,
       {
         id: generateUuidV7(),
         local_etag: state.foundation_plan_etag,
+        ...(plan_source !== planBytes.toString("utf8")
+          ? { plan_before_sha256: digest(planBytes) }
+          : {}),
         body,
         files: Object.fromEntries(
           [...sources.files].map(([name, bytes]) => [name, digest(bytes)]),
@@ -251,7 +282,7 @@ async function publishCurrentSketches({
     if (refusedThisRequest && (!replay || resolvedRevision))
       unlinkSync(pendingFile);
     throw new SketchError(
-      "First Draft declined the sketch review. Inspect the current review and repair the draft.",
+      "First Draft declined the screen review. Inspect the current review and repair the draft.",
       response.status,
       rejection,
     );
@@ -269,6 +300,20 @@ async function publishCurrentSketches({
     throw new SketchError(
       "Unexpected review identity. Retry the same publication.",
     );
+  let localPlanChanged = false;
+  if (pending.plan_before_sha256) {
+    const temp = planFile + "." + generateUuidV7() + ".tmp";
+    writeFileSync(temp, request.plan_source, privateWrite);
+    try {
+      const current = existsSync(planFile)
+        ? digest(readLocalFile(planFile, 1024 * 1024))
+        : null;
+      if (current === pending.plan_before_sha256) renameSync(temp, planFile);
+      else localPlanChanged = current !== sha;
+    } finally {
+      if (existsSync(temp)) unlinkSync(temp);
+    }
+  }
   const latest = readPlanState({ cwd });
   const knownHead = latest.foundation_plan_etag?.slice(8, -1) ?? null;
   if (
@@ -292,7 +337,10 @@ async function publishCurrentSketches({
   save(path.join(dir, "sketch-review.json"), receipt);
   unlinkSync(pendingFile);
   let nextStep;
-  if (replay) {
+  if (localPlanChanged)
+    nextStep =
+      "The working Plan changed after capture. Reconcile published_web_theme with application.appearance.web_theme in the current draft, then run firstdraft sketches publish again.";
+  else if (replay) {
     try {
       reviewedSources(cwd, pending.id);
     } catch (error) {
@@ -311,6 +359,12 @@ async function publishCurrentSketches({
     },
     review: { id: pending.id, plan_sha256: sha },
     ...(nextStep ? { next_step: nextStep } : {}),
+    ...(localPlanChanged
+      ? {
+          published_web_theme: JSON.parse(request.plan_source).application
+            .appearance.web_theme,
+        }
+      : {}),
     foundation_plan: { source_sha256: sha },
   };
 }
@@ -340,15 +394,15 @@ function loadReviewedSources(cwd, revision, retained) {
       readPlanState({ cwd }).reserved
     )
       throw new SketchError(
-        "Publish the Sketches and obtain approval for the revision before Compile.",
+        "Publish the screens and obtain approval for the revision before Compile.",
       );
     return;
   }
   if (!receipt || receipt.id !== revision)
     throw new SketchError(
       retained
-        ? "Restore the local receipt for this Compilation’s sketch revision in the planning folder before downloading."
-        : "Compile with --revision followed by the approved sketch revision ID.",
+        ? "Restore the local receipt for this Compilation’s screen revision in the planning folder before downloading."
+        : "Compile with --revision followed by the approved screen revision ID.",
     );
   const sources = loadSources(cwd);
   if (
@@ -361,7 +415,7 @@ function loadReviewedSources(cwd, revision, retained) {
     )
   )
     throw new SketchError(
-      "The Plan or sketch sources changed since review. Publish and review the changes before Compile.",
+      "The Plan or screen sources changed since review. Publish and review the changes before Compile.",
     );
   return { files: sources.files, planSha256: receipt.plan_sha256 };
 }

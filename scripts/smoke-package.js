@@ -20,7 +20,7 @@ import { RAILS_TARGET_PROFILE } from "../src/compilation-artifact.js";
 const npmCli = requiredEnvironmentVariable("npm_execpath");
 const apiToken = `fd_${"a".repeat(43)}`;
 
-/** @type {{name: string, version: string}} */
+/** @type {{name: string, version: string, dependencies:Record<string,string>}} */
 const packageMetadata = JSON.parse(readFileSync("package.json", "utf8"));
 /** @type {[string]} */
 const [planFormat] = JSON.parse(
@@ -59,9 +59,12 @@ try {
     "--ignore-scripts",
     "--pack-destination",
     temporaryDirectory,
-    path.resolve("node_modules/playwright-core"),
+    ...Object.keys(packageMetadata.dependencies).map((name) =>
+      path.resolve("node_modules", name),
+    ),
   ]);
-  const [dependency] = JSON.parse(dependencyPack.stdout);
+  /** @type {{filename:string}[]} */
+  const dependencies = JSON.parse(dependencyPack.stdout);
   mkdirSync(installationDirectory);
   writeFileSync(
     path.join(installationDirectory, "package.json"),
@@ -77,7 +80,9 @@ try {
       "--offline",
       "--no-save",
       tarball,
-      path.join(temporaryDirectory, dependency.filename),
+      ...dependencies.map((dependency) =>
+        path.join(temporaryDirectory, dependency.filename),
+      ),
     ],
     installationDirectory,
   );
