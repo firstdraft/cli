@@ -274,10 +274,16 @@ async function publishCurrentSketches({
     );
   }
   const sha = request.manifest.plan_sha256;
-  const etag = response.headers.get("etag");
+  const headerEtag = response.headers.get("etag");
+  const { etag = headerEtag } = body?.foundation_plan ?? {};
   if (
     responseMediaType(response) !== "application/json" ||
+    typeof request.plan_source !== "string" ||
+    digest(request.plan_source) !== sha ||
     etag !== '"sha256:' + sha + '"' ||
+    (headerEtag !== null &&
+      headerEtag !== etag &&
+      headerEtag !== "W/" + etag) ||
     body?.project?.id !== state.project_id ||
     body?.review?.id !== pending.id ||
     body?.review?.plan_sha256 !== sha ||

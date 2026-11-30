@@ -77,6 +77,85 @@ function draw(cwd) {
   );
 }
 
+for (const header of ["weak", "absent"]) {
+  test(`replays the saved Screens receipt when the HTTP validator is ${header}`, async (t) => {
+    const cwd = directory(t);
+    const opts = { cwd, apiUrl };
+    const { project } = await startProject({
+      ...opts,
+      fetchFunction: async (input) => {
+        const id = String(input).split("/").at(-1);
+        return Response.json({ project: { id, url: "/projects/" + id } });
+      },
+    });
+    initializePlan({
+      cwd,
+      projectId: project.id,
+      name: "Reading",
+      applicationKey: "reading",
+    });
+    draw(cwd);
+    const dir = path.join(cwd, ".firstdraft");
+    const sha = digest(readFileSync(path.join(dir, "foundation-plan.json")));
+    const etag = '"sha256:' + sha + '"';
+    const pendingPath = path.join(dir, "sketch-pending.json");
+
+    /** @param {string | null} httpTag @param {string | undefined} planTag */
+    const publish = (httpTag, planTag) =>
+      publishSketches({
+        ...opts,
+        fetchFunction: async (input, init) => {
+          const pending = JSON.parse(readFileSync(pendingPath, "utf8"));
+          assert.equal(init?.body, pending.body);
+          assert.equal(String(input).split("/").at(-1), pending.id);
+          return Response.json(
+            {
+              project: { id: project.id },
+              review: { id: pending.id, plan_sha256: sha },
+              foundation_plan: { source_sha256: sha, etag: planTag },
+            },
+            { status: 200, headers: httpTag === null ? {} : { ETag: httpTag } },
+          );
+        },
+      });
+
+    const weak = "W/" + etag;
+    await assert.rejects(
+      publish(weak, undefined),
+      /Unexpected review identity/,
+    );
+    const pending = readFileSync(pendingPath, "utf8");
+    await assert.rejects(publish(etag, weak), /Unexpected review identity/);
+    await assert.rejects(
+      publish('"other"', etag),
+      /Unexpected review identity/,
+    );
+    assert.equal(readFileSync(pendingPath, "utf8"), pending);
+    assert.equal(
+      JSON.parse(readFileSync(path.join(dir, "state.json"), "utf8"))
+        .foundation_plan_etag,
+      undefined,
+    );
+    const changed = JSON.parse(pending);
+    const changedBody = JSON.parse(changed.body);
+    changedBody.plan_source += "\n";
+    changed.body = JSON.stringify(changedBody);
+    writeFileSync(pendingPath, JSON.stringify(changed));
+    await assert.rejects(publish(weak, etag), /Unexpected review identity/);
+    assert.equal(readFileSync(pendingPath, "utf8"), JSON.stringify(changed));
+    writeFileSync(pendingPath, pending);
+
+    const result = await publish(header === "weak" ? weak : null, etag);
+    assert.equal(result.review.id, JSON.parse(pending).id);
+    assert.equal(existsSync(pendingPath), false);
+    assert.equal(
+      JSON.parse(readFileSync(path.join(dir, "state.json"), "utf8"))
+        .foundation_plan_etag,
+      etag,
+    );
+  });
+}
+
 test("a reserved Project survives a lost start, Plan init and an ambiguous review publication", async (t) => {
   const cwd = directory(t);
   const opts = { cwd, apiUrl };

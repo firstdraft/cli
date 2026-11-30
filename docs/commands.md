@@ -84,6 +84,9 @@ at the reviewer’s chosen width. Use local asset paths and ordinary links to ot
 An accepted publication writes a pending theme selection to `application.appearance.web_theme` in the working Plan.
 An authored preset takes precedence over the Project preset. If the Plan changed during publication, the result
 includes `published_web_theme` for reconciliation. Retrying a pending publication sends the exact saved request.
+The CLI verifies the Project, revision and digest of the submitted Plan before saving its strong ETag.
+API 0.10.3 supplies that validator in the receipt JSON even if a proxy weakens or removes the HTTP ETag.
+With an older service, the CLI requires the original strong header.
 
 Record the returned review ID with the owner's feedback. After separate Compile approval, run
 `firstdraft plan compile --revision <approved-id>`, optionally with `--output <absent-directory>`. The CLI
@@ -1096,7 +1099,7 @@ publication sets the Head to its submitted Plan. The Service stores those bytes 
 keeps the Plan's meaning still makes a new Head, although the Project's `graph_version` stays the same.
 
 A successful Plan push or screen publication returns a strong `ETag` of the form `"sha256:<hex>"`, quotes included. `<hex>` is the
-64-character lowercase SHA-256 of the Head bytes. The CLI saves the complete header value in `.firstdraft/state.json`
+64-character lowercase SHA-256 of the Head bytes. The CLI saves the complete service-issued validator in `.firstdraft/state.json`
 and replays it in `If-Match`. `plan compile` also extracts `<hex>` to check that the local Plan still matches the
 Head before it starts a Compilation. A saved ETag in any other form stops that check with
 `invalid_configuration`.
