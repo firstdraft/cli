@@ -250,7 +250,7 @@ test("plan status accepts the pinned Service zero-gap canonical digest", async (
   const body = analysisBody("valid");
   body.analysis.gap_set.gaps = [];
   body.analysis.gap_set_sha256 =
-    "55217013405b40fefdd6737225458646cb377c38f502fb471343fb6603a68113";
+    "654363ccbabcd9894f7c9c8617aa9310c12c650e8693f9388661624d28f7e439";
   const result = await invoke(["plan", "status"], {
     cwd,
     fetchFunction: recordingFetch([jsonResponse(body)], []),

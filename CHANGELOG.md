@@ -11,12 +11,15 @@ repository's [tags](https://github.com/firstdraft/cli/tags) identify the source 
 
 ## 0.13.0
 
-- `plan init` writes Plan `firstdraft.foundation-plan.sketch/0.25`, which supports the email and slug Fields.
-  Compile and download validate artifacts for that exact format. The CLI requires service API contract 0.11.0 or a
-  later patch on that minor line. Use CLI 0.12.x for API 0.10.x and Plan 0.24.
-- To start a new Compile from an older Plan, republish it in Plan 0.25 in the same Project and approve the updated
-  Plan. Published screen reviews still open with their original Plan bytes, and `compilation status` can read
-  earlier terminal Compilations retained by the service.
+- `plan init` writes Plan `firstdraft.foundation-plan/0.25`, which supports the email and slug Fields, and
+  targets the Rails profile `rails/2026-12-04`. The format and profile names no longer contain `sketch`; a profile
+  name gives the day the profile was defined. Compile and download validate artifacts for that exact format and
+  profile. The CLI requires service API contract 0.11.0 or a later patch on that minor line. Use CLI 0.12.x for API
+  0.10.x and Plan 0.24.
+- Projects and Plans on the retired profile `rails-sketch/2026-11` are not migrated. First Draft refuses them, and
+  its refusal names the fix: start a new Project from the Plan, in format 0.25 with the new profile. Published
+  screen reviews still open with their original Plan bytes, and `compilation status` can read earlier terminal
+  Compilations retained by the service.
 
 ## 0.12.2
 
