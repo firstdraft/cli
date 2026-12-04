@@ -17,7 +17,7 @@ inspection, resolution, deferral, and owner questions. It requires API contract 
 | ------------------------------------- | ------- | --------------------------------------------------------------------- |
 | `firstdraft start`                    | Yes     | Check versions, login, and reports before other work                  |
 | `firstdraft project start`            | Yes     | Create or reopen the owner’s Project before a Plan                    |
-| `firstdraft sketches publish`         | Yes     | Read the declared screen files and publish them with the working Plan |
+| `firstdraft screens publish`          | Yes     | Read the declared screen files and publish them with the working Plan |
 | `firstdraft plan init`                | No      | Create an empty local Foundation Plan and Project identity            |
 | `firstdraft generate application-key` | No      | Preview deterministic name-to-key derivation                          |
 | `firstdraft generate uuid`            | No      | Generate one or more Foundation Plan subject identities               |
@@ -52,7 +52,7 @@ Project after a lost response. Run `firstdraft plan init --name "Awards Pool"` t
 Project's Plan. A Project opened this way requires a published and approved screen revision for Compile. To start a
 Plan-only interview, begin with `plan init` in a fresh folder. An existing Plan-only Project can publish its first screens and selected theme from its original planning directory after its first successful Plan push.
 
-Write the ordered screen list to `sketches/board.json`. Paths are relative to `sketches/`. For example:
+Write the ordered screen list to `screens/board.json`. Paths are relative to `screens/`. For example:
 
 ```json
 {
@@ -72,12 +72,12 @@ Write the ordered screen list to `sketches/board.json`. Paths are relative to `s
 List the Plan development-record UUIDs shown on a screen in `sample_keys` and related Plan subject UUIDs in
 `plan_subjects`. Both lists default to empty. Use `data-plan-pointer` with an RFC 6901 JSON Pointer to put a scalar value from the exact
 working Plan into an element's text when the service renders the screen. Keep readable fallback text for directly opening the HTML.
-Use an optional stable element key such as `data-sketch-key="nominee-arrival"` for feedback across revisions.
+Use an optional stable element key such as `data-screen-key="nominee-arrival"` for feedback across revisions.
 
 Before uploading source for live screen publication, the CLI checks for
 `FirstDraft-Screen-Source-Files: 1` on the service’s review theme response.
-Run `firstdraft sketches publish` to send the exact Plan, declared screen HTML and declared assets to the Project.
-Use distinct paths relative to `sketches/` for each screen and asset. Assets may be CSS, PNG, JPEG, WebP, SVG or
+Run `firstdraft screens publish` to send the exact Plan, declared screen HTML and declared assets to the Project.
+Use distinct paths relative to `screens/` for each screen and asset. Assets may be CSS, PNG, JPEG, WebP, SVG or
 WOFF2. A publication supports up to 32 screens, 512 files and a 24 MiB request. The Project displays the HTML
 at the reviewer’s chosen width. Use local asset paths and ordinary links to other declared screen files.
 
@@ -88,7 +88,7 @@ includes `published_web_theme` for reconciliation. Retrying a pending publicatio
 Record the returned review ID with the owner's feedback. After separate Compile approval, run
 `firstdraft plan compile --revision <approved-id>`, optionally with `--output <absent-directory>`. The CLI
 checks the exact local Plan and every selected source before starting. The service checks the requested revision
-and Plan ETag together. Find the editable sources under `.firstdraft/design/sketches/` in either output. A retained download of a screen-linked Compilation uses its per-revision local receipt and requires restoration of that revision’s Plan and source files. Complete
+and Plan ETag together. Find the editable sources under `.firstdraft/design/screens/` in either output. A retained download of a screen-linked Compilation uses its per-revision local receipt and requires restoration of that revision’s Plan and source files. Complete
 the Rails integration and exercise the selected flows as part of the app's own implementation.
 
 ## Select an environment and authenticate
@@ -279,7 +279,7 @@ Beyond the header, a command sends only what it needs:
 | `login`, `logout`                         | OAuth parameters; `logout` sends the saved token to revoke it                                                                                                                                                                  |
 | `start`                                   | An account read, and nothing without a token                                                                                                                                                                                   |
 | `project start`                           | The reserved Project ID in the request path                                                                                                                                                                                    |
-| `sketches publish`                        | Project ID for theme selection, revision ID, previous revision and Head preconditions, exact Plan text and digest, screen names and order, declared HTML and asset files and their digests, and referenced Plan and sample IDs |
+| `screens publish`                         | Project ID for theme selection, revision ID, previous revision and Head preconditions, exact Plan text and digest, screen names and order, declared HTML and asset files and their digests, and referenced Plan and sample IDs |
 | `plan push`, Plan-only `plan compile`     | The exact local Plan bytes and the saved Head ETag                                                                                                                                                                             |
 | `plan compile --revision`                 | The approved revision ID and Plan ETag in request headers, with Project, analysis and Compilation reads. The Plan bytes are already hosted.                                                                                    |
 | `plan setup`                              | The Project ID and, when supplied, the review ID and workshop context                                                                                                                                                          |
@@ -487,7 +487,7 @@ state and the ordered steps. `analysis` is `valid` when the list uses a valid an
 `preliminary` means the service has no matching valid result for this revision. Return to the pinned Project
 to check its analysis before obtaining provider credentials. An older revision can remain preliminary.
 
-Pass the review ID from `sketches publish` to read that version even after another review is published.
+Pass the review ID from `screens publish` to read that version even after another review is published.
 With no revision, the service selects the latest published screen review or the current Head of a Plan-only
 Project. Use `--workshop` for the workshop’s Revyl iPhone preview. A fresh clone of a compiled application can
 also identify the Project from `.firstdraft/gaps.json`, as it can for `maintain`.
@@ -660,7 +660,7 @@ Root adoption additionally reports `root_adoption.design_path` (or `null` when n
 top-level moved-entry count, whether a Git repository was preserved, and whether its index was replaced.
 After final verification succeeds, the CLI removes its owned `.firstdraft-root-output` transaction directory.
 An absent output directory contains the verified artifact files and modes. For a Compilation linked to a screen review, both
-output modes also receive the local sources under `.firstdraft/design/sketches/`. Root adoption contains the
+output modes also receive the local sources under `.firstdraft/design/screens/`. Root adoption contains the
 preserved `.firstdraft/design` archive and an existing root `.git`, when present. Verification skips only the
 archive and retained Git/transaction paths; it still checks every generated file, including
 `.firstdraft/submitted-foundation-plan.json` and `.firstdraft/gaps.json`, and rejects unexpected generated paths. The
@@ -1043,7 +1043,7 @@ timeout. Each request takes its method and path from one
 | ------ | ------------------------------------------------------------------------------------------ | ------------------------------------ |
 | `PUT`  | `/v1/projects/{project_id}`                                                                | Start or reopen an owned Project     |
 | `GET`  | `/v1/projects/{project_id}/review-theme`                                                   | Read the selected review theme       |
-| `PUT`  | `/v1/projects/{project_id}/sketch-reviews/{revision_id}`                                   | Publish a board and working Plan     |
+| `PUT`  | `/v1/projects/{project_id}/screen-reviews/{revision_id}`                                   | Publish a board and working Plan     |
 | `PUT`  | `/v1/projects/{project_id}/foundation-plan`                                                | Create or replace the Head           |
 | `GET`  | `/v1/projects/{project_id}/analysis`                                                       | Read the Head's current analysis     |
 | `GET`  | `/v1/projects/{project_id}/setup`                                                          | Read the reviewed Plan's setup steps |
@@ -1064,7 +1064,7 @@ timeout. Each request takes its method and path from one
 | `POST` | `/oauth/device_authorization`                                                              | Start a device-flow login            |
 | `POST` | `/oauth/revoke`                                                                            | Revoke a saved token                 |
 
-`project start` reserves or reopens the Project. A fresh `sketches publish` reads the theme selection and sends the declared screen files and working Plan together. A pending retry sends the saved publication.
+`project start` reserves or reopens the Project. A fresh `screens publish` reads the theme selection and sends the declared screen files and working Plan together. A pending retry sends the saved publication.
 `plan push` sends the Plan `PUT`, and `plan status` reads the analysis. Plan-only `plan compile` does both, while `--revision` reads analysis for the published Plan. Compile then starts a
 Compilation, polls it, and downloads its artifact.
 `compilation status` reads one retained Compilation. `compilation download` reads it and downloads its artifact.

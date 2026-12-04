@@ -544,8 +544,8 @@ function lstatDirectories(directory) {
 test("root adoption rolls back when selected source bytes changed", (context) => {
   if (process.platform === "win32") return context.skip();
   const cwd = temporaryDirectory(context);
-  mkdirSync(path.join(cwd, "sketches"));
-  const source = path.join(cwd, "sketches", "ballot.html");
+  mkdirSync(path.join(cwd, "screens"));
+  const source = path.join(cwd, "screens", "ballot.html");
   writeFileSync(source, "edited");
   const artifact = parseCompilationArtifact(
     artifactFixture({ files: [fileFixture(".firstdraft/gaps.json", "{}")] })
