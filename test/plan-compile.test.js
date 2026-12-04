@@ -29,7 +29,7 @@ const STALE_ANALYSIS_ID = "01900000-0000-7000-8000-000000002005";
 const COMPILATION_ID = "01900000-0000-7000-8000-000000002003";
 const API_TOKEN = `fd_${"a".repeat(43)}`;
 const PLAN_SOURCE = Buffer.from(
-  '{"format":"firstdraft.foundation-plan.sketch/0.25","application":{"key":"movie_catalog","name":"Movie Catalog"}}\n',
+  '{"format":"firstdraft.foundation-plan/0.25","application":{"key":"movie_catalog","name":"Movie Catalog"}}\n',
 );
 const HEAD_SHA256 = sha256(PLAN_SOURCE);
 const ETAG = `"sha256:${HEAD_SHA256}"`;
@@ -1121,7 +1121,7 @@ function acceptedPlanBody(graphVersion = 1) {
   return {
     project: { id: PROJECT_ID, graph_version: graphVersion },
     foundation_plan: {
-      format: "firstdraft.foundation-plan.sketch/0.25",
+      format: "firstdraft.foundation-plan/0.25",
       source_sha256: HEAD_SHA256,
     },
     diagnostics: [],

@@ -145,7 +145,9 @@ test("living documentation names only current version identities", () => {
 
     findings.push(...staleVersionFindings(name, source, identities));
 
-    for (const match of source.matchAll(/rails-sketch\/[\w-]*\w/g)) {
+    for (const match of source.matchAll(
+      /rails-sketch\/[\w-]*\w|(?<![\w./-])rails\/\d{4}-\d{2}-\d{2}(?:\.\d+)?/g,
+    )) {
       if (match[0] === RAILS_TARGET_PROFILE) continue;
 
       findings.push(
@@ -383,7 +385,11 @@ function staleVersionFindings(
 function identityKind(tagPrefix, before, after) {
   if (tagPrefix === "v" || cliLabelBefore.test(before)) return "cli";
   if (/\bAPI\s+(?:contract\s+|version\s+)?`?$/.test(before)) return "api";
-  if (/(?:sketch\/|\bPlan\s+(?:format\s+|version\s+)?`?)$/.test(before)) {
+  if (
+    /(?:sketch\/|foundation-plan\/|\bPlan\s+(?:format\s+|version\s+)?`?)$/.test(
+      before,
+    )
+  ) {
     return "plan";
   }
 

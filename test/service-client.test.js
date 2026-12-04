@@ -765,7 +765,7 @@ function acceptedPush(cwd, versions) {
     JSON.stringify({
       project: { id: PROJECT_ID, graph_version: 1 },
       foundation_plan: {
-        format: "firstdraft.foundation-plan.sketch/0.25",
+        format: "firstdraft.foundation-plan/0.25",
         source_sha256: createHash("sha256").update(source).digest("hex"),
       },
       diagnostics: [],

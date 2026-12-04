@@ -408,7 +408,7 @@ From the project that the Plan describes:
 firstdraft plan init --name "Oscar Party"
 ```
 
-This creates an empty `firstdraft.foundation-plan.sketch/0.25` Plan targeting `rails-sketch/2026-11`. In a fresh
+This creates an empty `firstdraft.foundation-plan/0.25` Plan targeting `rails/2026-12-04`. In a fresh
 folder it creates the Project ID and an ignored `.firstdraft/` directory. In a folder reserved by `project start`,
 it writes the Plan for the existing Project ID and origin. Initialization runs locally and preserves any existing Plan.
 
@@ -725,8 +725,8 @@ when a retained direct Compilation succeeded but an earlier root materialization
 never starts replacement work. An incomplete rollback leaves `.firstdraft-root-output` and requires journal
 reconciliation before this command can run again.
 
-Artifact validation accepts only Plan format `firstdraft.foundation-plan.sketch/0.25` and target profile
-`rails-sketch/2026-11`, in addition to matching the retained Compilation's provenance and verifying file integrity.
+Artifact validation accepts only Plan format `firstdraft.foundation-plan/0.25` and target profile
+`rails/2026-12-04`, in addition to matching the retained Compilation's provenance and verifying file integrity.
 Use `compilation status` to read earlier terminal Compilations the service retains. A download whose artifact
 uses an earlier format or profile is rejected before materialization, even when its status is `succeeded`.
 
