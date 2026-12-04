@@ -1,5 +1,5 @@
 import { readPlanState } from "../plan-state.js";
-import { reviewedSources } from "./sketches.js";
+import { reviewedSources } from "./screens.js";
 import { compileAndDownload } from "./compilation.js";
 import {
   prepareCompilationOutputTarget,
@@ -133,7 +133,7 @@ export async function compilePlanToDirectory({
 
     return await compile({
       cwd,
-      ...(reviewed ? { revision, sketchFiles: reviewed.files } : {}),
+      ...(reviewed ? { revision, screenFiles: reviewed.files } : {}),
       expectedEtag: prepared.etag,
       expected: {
         projectId: body.project.id,

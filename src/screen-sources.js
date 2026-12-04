@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { isUuidV7 } from "./plan-state.js";
 
-export class SketchError extends Error {
+export class ScreenError extends Error {
   /** @param {string} message @param {number} [status] @param {unknown} [response] */
   constructor(message, status, response) {
     super(message);
@@ -31,9 +31,9 @@ const media = new Map(
 );
 /** @param {string} cwd */
 export function loadSources(cwd, publishing = false) {
-  const root = realpathSync(path.join(cwd, "sketches"));
-  if (root !== path.join(realpathSync(cwd), "sketches"))
-    throw new SketchError("Use a local sketches directory.");
+  const root = realpathSync(path.join(cwd, "screens"));
+  if (root !== path.join(realpathSync(cwd), "screens"))
+    throw new ScreenError("Use a local screens directory.");
   let bytesRemaining = 18 * 1024 * 1024;
   /** @param {string} name */
   function load(name) {
@@ -43,17 +43,17 @@ export function loadSources(cwd, publishing = false) {
         .split("/")
         .every((part) => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(part))
     )
-      throw new SketchError("Screen paths must be relative to sketches/.");
+      throw new ScreenError("Screen paths must be relative to screens/.");
     const file = path.join(root, name);
     const stat = lstatSync(file);
     if (realpathSync(file) !== file || !stat.isFile())
-      throw new SketchError(
-        "Screen sources must be regular files inside sketches/.",
+      throw new ScreenError(
+        "Screen sources must be regular files inside screens/.",
       );
     if (publishing && name !== "board.json") {
       bytesRemaining -= stat.size;
       if (bytesRemaining < 0)
-        throw new SketchError(
+        throw new ScreenError(
           "The review bundle exceeds 24 MiB. Reduce the size of the declared source files.",
         );
     }
@@ -70,7 +70,7 @@ export function loadSources(cwd, publishing = false) {
     !Array.isArray(board.assets) ||
     !board.assets.every((asset) => typeof asset === "string")
   )
-    throw new SketchError(
+    throw new ScreenError(
       "board.json requires 1–32 screens and an assets array.",
     );
   const ids = new Set();
@@ -87,7 +87,7 @@ export function loadSources(cwd, publishing = false) {
       !screen.source.endsWith(".html") ||
       ids.has(screen.id)
     )
-      throw new SketchError(
+      throw new ScreenError(
         "Each screen needs a unique id, a name and an HTML source.",
       );
     for (const field of /** @type {const} */ ([
@@ -101,7 +101,7 @@ export function loadSources(cwd, publishing = false) {
         references.length > 256 ||
         !references.every(isUuidV7)
       )
-        throw new SketchError(
+        throw new ScreenError(
           "sample_keys and plan_subjects must be arrays of Plan subject UUIDs.",
         );
     }
@@ -113,13 +113,13 @@ export function loadSources(cwd, publishing = false) {
       ...board.screens.map(({ source }) => source),
     ];
     if (names.length > 512)
-      throw new SketchError("Declare at most 512 screen and asset files.");
+      throw new ScreenError("Declare at most 512 screen and asset files.");
     if (new Set(names.map((name) => name.toLowerCase())).size !== names.length)
-      throw new SketchError(
+      throw new ScreenError(
         "Declare each screen and asset path exactly once, with distinct names regardless of case.",
       );
     if (board.assets.some((name) => path.extname(name) === ".html"))
-      throw new SketchError(
+      throw new ScreenError(
         "Declare each HTML file as a screen. Use CSS, images or WOFF2 fonts in assets.",
       );
   }
@@ -129,7 +129,7 @@ export function loadSources(cwd, publishing = false) {
     ...board.screens.map((screen) => screen.source),
   ]) {
     if (!media.has(path.extname(name)))
-      throw new SketchError(
+      throw new ScreenError(
         "Use HTML, CSS, images or WOFF2 fonts for screen sources.",
       );
     files.set(name, load(name));

@@ -19,7 +19,7 @@ const SAVED_STAGING_TOKEN = "fd_canary-saved-staging-token";
 const SAVED_CUSTOM_TOKEN = "fd_canary-saved-custom-token";
 const REMOTE_COMMANDS = [
   ["project", "start"],
-  ["sketches", "publish"],
+  ["screens", "publish"],
   ["plan", "push"],
   ["plan", "status"],
   ["plan", "setup"],
@@ -117,7 +117,7 @@ test("production and staging credentials follow the pinned origin on every remot
 test("hosted commands distinguish a validated login refusal from an intermediary 401", async (context) => {
   for (const command of [
     ["project", "start"],
-    ["sketches", "publish"],
+    ["screens", "publish"],
   ]) {
     const cwd = projectDirectory(context, PRODUCTION, command);
     const denied = await invoke(command, {
@@ -133,7 +133,7 @@ test("hosted commands distinguish a validated login refusal from an intermediary
     });
     assert.equal(
       errorEnvelope(unverified.stderr).error,
-      "sketch_review_failed",
+      "screen_review_failed",
     );
   }
 });
@@ -434,7 +434,7 @@ function projectDirectory(context, origin, command = []) {
       project_id: PROJECT_ID,
       ...(origin
         ? {
-            ...(["project", "sketches"].includes(command[0] ?? "")
+            ...(["project", "screens"].includes(command[0] ?? "")
               ? { reserved: true }
               : {}),
             api_url: origin,
@@ -444,7 +444,7 @@ function projectDirectory(context, origin, command = []) {
     })}\n`,
   );
   writeFileSync(
-    path.join(cwd, ".firstdraft", "sketch-pending.json"),
+    path.join(cwd, ".firstdraft", "screen-pending.json"),
     JSON.stringify({ id: PROJECT_ID, body: "{}", files: {} }),
   );
   return cwd;

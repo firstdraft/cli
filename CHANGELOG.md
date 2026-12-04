@@ -17,6 +17,16 @@ repository's [tags](https://github.com/firstdraft/cli/tags) identify the source 
 - To start a new Compile from an older Plan, republish it in Plan 0.25 in the same Project and approve the updated
   Plan. Published screen reviews still open with their original Plan bytes, and `compilation status` can read
   earlier terminal Compilations retained by the service.
+- Hosted screen review is named Screens throughout. `firstdraft screens publish` replaces
+  `firstdraft sketches publish`, and screen sources live in `screens/`, declared in `screens/board.json`. Rename an
+  existing `sketches/` folder before publishing, and rename `data-sketch-key` and `data-sketch-label` attributes in
+  its sources to `data-screen-key` and `data-screen-label`. Local receipts move to `.firstdraft/screen-review.json`
+  and `.firstdraft/screen-reviews/`, and a Compile's reviewed sources to `.firstdraft/design/screens/`. A publication
+  left pending by CLI 0.12.x is not replayed; settle it with that CLI first.
+- Publication uses `PUT /v1/projects/{project_id}/screen-reviews/{revision_id}` with media type
+  `application/vnd.firstdraft.screen-review+json`, and Compile sends `FirstDraft-Screen-Revision`. Failures report
+  `screen_review_failed`, with service codes `screen_review_conflict`, `screen_review_changed`,
+  `invalid_screen_review` and `screen_quota_reached`. Compilation responses carry `screen_revision_id`.
 
 ## 0.12.2
 
