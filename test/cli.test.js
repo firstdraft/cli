@@ -24,8 +24,8 @@ Commands:
   note         Send a note about a problem with First Draft
   plan         Work with Foundation Plans
   project      Start or reopen a hosted Project
-  sketches     Publish a board and its working Foundation Plan
   report       Send a progress or failure report to First Draft
+  screens      Publish a board and its working Foundation Plan
   start        Check versions, login, and reports before other work
 
 Options:
@@ -175,7 +175,7 @@ test("the executable preserves its status when an output pipe closes", async () 
 });
 
 test("hosted review groups distinguish group usage from invalid leaf options", async () => {
-  for (const group of ["project", "sketches"]) {
+  for (const group of ["project", "screens"]) {
     assert.equal((await invoke([group])).status, 0);
     assert.equal(
       (await invoke([group, "unknown"])).stderr,
@@ -184,7 +184,7 @@ test("hosted review groups distinguish group usage from invalid leaf options", a
     assert.equal((await invoke([group, "--help", "--unknown"])).status, 2);
   }
   const duplicate = await invoke([
-    "sketches",
+    "screens",
     "publish",
     "--after",
     "none",

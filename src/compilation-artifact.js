@@ -279,9 +279,9 @@ export function releaseCompilationOutputTarget(target) {
 /**
  * @param {ValidatedCompilationArtifact} artifact
  * @param {string | import("./root-output.js").RootOutputTarget} target
- * @param {Map<string,Buffer>} [sketchFiles]
+ * @param {Map<string,Buffer>} [screenFiles]
  */
-export function materializeCompilationArtifact(artifact, target, sketchFiles) {
+export function materializeCompilationArtifact(artifact, target, screenFiles) {
   if (typeof target !== "string") {
     try {
       return materializeRootOutput(target, artifact, {
@@ -295,9 +295,9 @@ export function materializeCompilationArtifact(artifact, target, sketchFiles) {
           });
         },
         verifyDesign: (designDirectory) => {
-          if (sketchFiles) {
-            const archive = path.join(designDirectory, "sketches");
-            for (const [name, bytes] of sketchFiles) {
+          if (screenFiles) {
+            const archive = path.join(designDirectory, "screens");
+            for (const [name, bytes] of screenFiles) {
               const selected = path.join(archive, name);
               if (
                 realpathSync(selected) !== selected ||
@@ -305,7 +305,7 @@ export function materializeCompilationArtifact(artifact, target, sketchFiles) {
                 !readFileSync(selected).equals(bytes)
               ) {
                 throw new RootOutputMaterializationError(
-                  "The archived sketch sources changed after review.",
+                  "The archived screen sources changed after review.",
                   "reviewed_sources_changed",
                 );
               }
@@ -335,12 +335,12 @@ export function materializeCompilationArtifact(artifact, target, sketchFiles) {
     writeArtifactTree(artifact.files, temporaryDirectory);
     applyMode(temporaryDirectory, DIRECTORY_MODE);
     verifyArtifactTree(artifact.files, temporaryDirectory);
-    if (sketchFiles) {
+    if (screenFiles) {
       const design = path.join(temporaryDirectory, ".firstdraft", "design");
       mkdirSync(design, { recursive: true });
-      const root = path.join(design, "sketches");
+      const root = path.join(design, "screens");
       mkdirSync(root);
-      for (const [name, bytes] of sketchFiles) {
+      for (const [name, bytes] of screenFiles) {
         const file = path.join(root, name);
         mkdirSync(path.dirname(file), { recursive: true });
         writeFileSync(file, bytes, { flag: "wx" });
