@@ -263,7 +263,7 @@ test("pins external provenance identities and validates nested metadata", () => 
     artifactFixture({
       provenance: {
         foundation_plan: {
-          format: "firstdraft.foundation-plan.sketch/0.22",
+          format: "firstdraft.foundation-plan.sketch/0.24",
           sha256: FOUNDATION_PLAN_SHA256,
         },
       },
