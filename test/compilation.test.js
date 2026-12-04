@@ -41,7 +41,7 @@ const ARTIFACT_PATH = `${STATUS_PATH}/artifact`;
 
 test("direct Compilation pins the reviewed Plan and materializes one retained artifact", async (context) => {
   const planSource = Buffer.from(
-    '{"format":"firstdraft.foundation-plan.sketch/0.24"}\n',
+    '{"format":"firstdraft.foundation-plan.sketch/0.25"}\n',
   );
   const headSourceSha256 = sha256(planSource);
   const etag = `"sha256:${headSourceSha256}"`;

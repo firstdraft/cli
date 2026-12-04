@@ -63,7 +63,7 @@ export async function publicationTheme(
       get.headers.get("FirstDraft-Screen-Source-Files") !== "1")
   )
     throw new SketchError(
-      "Update the First Draft service to API 0.10.2 or a later 0.10.x version that supports live screen files, then publish again.",
+      "Update the First Draft service to API 0.11.0 or a later 0.11.x version that supports live screen files, then publish again.",
     );
   if (get.status !== 200)
     throw new SketchError(

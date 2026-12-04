@@ -3,12 +3,12 @@
 This page owns the detailed public semantics of the current command surface. Run `firstdraft --help` or a command
 group's `--help` for concise executable syntax. See [Errors and recovery](errors.md) before retrying a failed mutation.
 
-The current `0.12.x` source line contains the auditable command shell, the agent's `start` check, browser and device
+The CLI contains the auditable command shell, the agent's `start` check, browser and device
 login in one command or in two steps that an agent runs, local Foundation Plan
 initialization, hosted Project creation and screen review, local application-key and UUID generation, conditional whole-document push, whole-graph analysis
 status polling, direct Compile-and-materialize, retained-Compilation inspection and
 cancellation, the account's report setting, progress and failure reports, notes, and maintenance-item listing,
-inspection, resolution, deferral, and owner questions. The CLI accepts service API 0.10.x. Fresh live screen publication requires API 0.10.2 or a later patch on that line. The [changelog](https://github.com/firstdraft/cli/blob/main/CHANGELOG.md) describes each version.
+inspection, resolution, deferral, and owner questions. It requires API contract `0.11.0` or a later patch on the same minor line. The [changelog](https://github.com/firstdraft/cli/blob/main/CHANGELOG.md) describes each version.
 [What the CLI sends](#what-the-cli-sends) lists every request and what it carries.
 
 ## Command map
@@ -74,7 +74,7 @@ List the Plan development-record UUIDs shown on a screen in `sample_keys` and re
 working Plan into an element's text when the service renders the screen. Keep readable fallback text for directly opening the HTML.
 Use an optional stable element key such as `data-sketch-key="nominee-arrival"` for feedback across revisions.
 
-API contract 0.10.2 introduced live screen publication. Before uploading source, the CLI checks for
+Before uploading source for live screen publication, the CLI checks for
 `FirstDraft-Screen-Source-Files: 1` on the service’s review theme response.
 Run `firstdraft sketches publish` to send the exact Plan, declared screen HTML and declared assets to the Project.
 Use distinct paths relative to `sketches/` for each screen and asset. Assets may be CSS, PNG, JPEG, WebP, SVG or
@@ -408,7 +408,7 @@ From the project that the Plan describes:
 firstdraft plan init --name "Oscar Party"
 ```
 
-This creates an empty `firstdraft.foundation-plan.sketch/0.24` Plan targeting `rails-sketch/2026-11`. In a fresh
+This creates an empty `firstdraft.foundation-plan.sketch/0.25` Plan targeting `rails-sketch/2026-11`. In a fresh
 folder it creates the Project ID and an ignored `.firstdraft/` directory. In a folder reserved by `project start`,
 it writes the Plan for the existing Project ID and origin. Initialization runs locally and preserves any existing Plan.
 
@@ -725,9 +725,10 @@ when a retained direct Compilation succeeded but an earlier root materialization
 never starts replacement work. An incomplete rollback leaves `.firstdraft-root-output` and requires journal
 reconciliation before this command can run again.
 
-Artifact validation accepts only Plan format `firstdraft.foundation-plan.sketch/0.24` and target profile
+Artifact validation accepts only Plan format `firstdraft.foundation-plan.sketch/0.25` and target profile
 `rails-sketch/2026-11`, in addition to matching the retained Compilation's provenance and verifying file integrity.
-An earlier format or profile is rejected before materialization, even when the retained status names that profile.
+Use `compilation status` to read earlier terminal Compilations the service retains. A download whose artifact
+uses an earlier format or profile is rejected before materialization, even when its status is `succeeded`.
 
 Successful root adoption is intentionally one-way. The original `.firstdraft` authoring state moves under
 `.firstdraft/design/.firstdraft`; run later Plan and Compilation commands from `.firstdraft/design`. Run ordinary
@@ -1081,7 +1082,7 @@ The first push sends `If-None-Match: *`. Later pushes and the Compilation start 
 `If-Match`. The cancel `POST` sends no precondition header. The resolution, deferral, and owner-question `POST`s send
 a JSON body and no precondition header.
 
-The CLI accepts API contract `0.10.0` or a later patch on the same minor line. A fresh `sketches publish` also checks the live screen capability introduced in API contract `0.10.2`. `API_CONTRACT_RANGE` in `src/service-client.js` declares that range,
+The `/v1` routes require API contract `0.11.0` or a later patch on the same minor line. `API_CONTRACT_RANGE` in `src/service-client.js` declares that range,
 `release/compatibility.json` declares it for the Service's release compatibility check, and
 `test/release-compatibility.test.js` keeps the two equal. The CLI reads `FirstDraft-API-Contract` on every response
 and stops at a Service outside the range, as [update line and refusals](#update-line-and-refusals) describes: with

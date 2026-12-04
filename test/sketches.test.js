@@ -16,6 +16,7 @@ import {
   reviewedSources,
 } from "../src/commands/sketches.js";
 import { digest, loadSources } from "../src/sketch-sources.js";
+import { FOUNDATION_PLAN_FORMAT } from "../src/compilation-artifact.js";
 import { initializePlan } from "../src/commands/plan-init.js";
 import { prepareRootOutput, releaseRootOutput } from "../src/root-output.js";
 import { pushPlan } from "../src/commands/plan-push.js";
@@ -557,6 +558,7 @@ test("a selected theme reaches the Plan and the replayed revision", async (t) =>
       preset,
     );
     assert(body.plan_source.includes(sample));
+    assert.equal(JSON.parse(body.plan_source).format, FOUNDATION_PLAN_FORMAT);
     assert.deepEqual(
       JSON.parse(body.plan_source).application.appearance.web_theme,
       { ...preset, overrides },

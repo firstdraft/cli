@@ -15,7 +15,7 @@ export const UPDATE_URL = "https://firstdraft.com/update";
  * declares the same range for the release check, and
  * test/release-compatibility.test.js keeps the two equal.
  */
-export const API_CONTRACT_RANGE = Object.freeze([">= 0.10.0", "< 0.11.0"]);
+export const API_CONTRACT_RANGE = Object.freeze([">= 0.11.0", "< 0.12.0"]);
 
 /** Set by the plugin's launcher; docs/commands.md names them for wrappers. */
 export const PLUGIN_VERSION_VARIABLE = "FIRSTDRAFT_PLUGIN_VERSION";
@@ -424,7 +424,7 @@ const API_CONTRACT_FLOOR = /** @type {Version} */ (
 
 /**
  * As in npm ranges, a prerelease contract is outside a range whose bounds
- * name none, so `0.10.0-rc.1` is refused like `0.10.0`.
+ * name none. For example, `0.11.2-rc.1` is refused even though `0.11.2` is accepted.
  *
  * @param {Version} contract
  */

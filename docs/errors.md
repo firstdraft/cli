@@ -21,7 +21,7 @@ remain human-readable text on standard error with exit 2. Unexpected programming
 
 ## Screen review recovery
 
-If the service does not advertise live screen files, update it to API 0.10.2 or a later patch on that API line. The CLI
+If the service does not advertise live screen files, update it to API 0.11.0 or a later patch on that API line. The CLI
 stops before uploading a new board. A pending publication replays its saved request.
 
 `sketch_review_failed` describes a Project-start, publication or reviewed-source problem. Retry an interrupted
@@ -259,6 +259,10 @@ A `422 unsupported_plan_format` in `compilation_start_rejected` means the Projec
 format. Update the local Plan to the format named in `response.detail`. Republish it in the same Project,
 check the new analysis and obtain approval for the updated Plan before compiling. For a screen review, use the new
 revision ID. A previously published screen review still opens with its original Plan.
+
+If `compilation download` encounters an artifact in an earlier Plan format, it reports `invalid_artifact`.
+`compilation status` can still show the retained result. To create an artifact in the current format, republish
+the Plan and approve a new Compile as above.
 
 A Project allows one active Compilation. While one is queued or running, `plan push` and `plan compile` report
 `server_rejected` with First Draft's `409 compilation_active` problem in `response`, because the Plan cannot be
