@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
-import { reviewedSources, SketchError } from "./sketches.js";
+import { reviewedSources, ScreenError } from "./screens.js";
 import path from "node:path";
 
 import {
@@ -225,7 +225,7 @@ export class CompilationArtifactResponseInvalidError extends Error {
  *   analysis_run_id: string,
  *   graph_version: number,
  *   head_source_sha256: string,
- *   sketch_revision_id?:string,
+ *   screen_revision_id?:string,
  *   status: string,
  *   compiler_release: string,
  *   target: {id: string, profile: string},
@@ -376,14 +376,14 @@ export async function downloadCompilation({
       compilerRelease: current.compilation.compiler_release,
       target: current.compilation.target,
     });
-    const selected = current.compilation.sketch_revision_id
-      ? reviewedSources(cwd, current.compilation.sketch_revision_id, true)
+    const selected = current.compilation.screen_revision_id
+      ? reviewedSources(cwd, current.compilation.screen_revision_id, true)
       : undefined;
     if (
       selected &&
       selected.planSha256 !== current.compilation.head_source_sha256
     )
-      throw new SketchError(
+      throw new ScreenError(
         "The retained Compilation and local review identify different Plans.",
       );
     const materialized = materializeCompilationArtifact(
@@ -492,7 +492,7 @@ export async function cancelCompilation({
  * @typedef {object} CompileAndDownloadOptions
  * @property {string} cwd
  * @property {string} [revision]
- * @property {Map<string,Buffer>} [sketchFiles]
+ * @property {Map<string,Buffer>} [screenFiles]
  * @property {string} expectedEtag
  * @property {CurrentCompilationIdentity} expected
  * @property {string} output
@@ -517,7 +517,7 @@ export async function compileAndDownload({
   cwd,
   expectedEtag,
   revision,
-  sketchFiles,
+  screenFiles,
   expected,
   output,
   outputTarget: suppliedOutputTarget,
@@ -617,7 +617,7 @@ export async function compileAndDownload({
         try {
           reviewedSources(cwd, revision);
         } catch (error) {
-          if (!(error instanceof SketchError)) throw error;
+          if (!(error instanceof ScreenError)) throw error;
           throw new CompilationMaterializationError(
             "Restore the reviewed sources before adopting this directory.",
             { cause: error, reason: "reviewed_sources_changed" },
@@ -627,7 +627,7 @@ export async function compileAndDownload({
       const materialized = materializeCompilationArtifact(
         artifact,
         outputTarget,
-        sketchFiles,
+        screenFiles,
       );
 
       return {
@@ -752,7 +752,7 @@ async function startCompilation({
       headers: {
         Accept: "application/json, application/problem+json",
         "If-Match": etag,
-        ...(revision ? { "FirstDraft-Sketch-Revision": revision } : {}),
+        ...(revision ? { "FirstDraft-Screen-Revision": revision } : {}),
       },
       redirect: "error",
       signal: createRequestSignal(REQUEST_TIMEOUT_MS),
@@ -786,7 +786,7 @@ async function startCompilation({
     responseMediaType(response) !== "application/json" ||
     parsed === null ||
     response.headers.get("location") !== parsed.compilation.status_path ||
-    parsed.compilation.sketch_revision_id !== revision ||
+    parsed.compilation.screen_revision_id !== revision ||
     !matchesExpectedCompilation(parsed, expected)
   ) {
     throw new CompilationRequestOutcomeUnknownError(response.status);
@@ -980,8 +980,8 @@ function parseCompilationResponse(value, projectId, compilationId) {
     !isRecord(value.compilation) ||
     !hasExactKeySet(
       value.compilation,
-      Object.hasOwn(value.compilation, "sketch_revision_id")
-        ? [...COMPILATION_KEYS, "sketch_revision_id"]
+      Object.hasOwn(value.compilation, "screen_revision_id")
+        ? [...COMPILATION_KEYS, "screen_revision_id"]
         : COMPILATION_KEYS,
     )
   ) {
@@ -993,8 +993,8 @@ function parseCompilationResponse(value, projectId, compilationId) {
   if (
     project.id !== projectId ||
     !isGraphVersion(project.graph_version) ||
-    (compilation.sketch_revision_id !== undefined &&
-      !isUuidV7(compilation.sketch_revision_id)) ||
+    (compilation.screen_revision_id !== undefined &&
+      !isUuidV7(compilation.screen_revision_id)) ||
     compilation.id !== compilationId ||
     !isUuidV7(compilation.id) ||
     !isUuidV7(compilation.analysis_run_id) ||
@@ -1040,8 +1040,8 @@ function parseCompilationResponse(value, projectId, compilationId) {
     project: { id: project.id, graph_version: project.graph_version },
     compilation: {
       id: compilation.id,
-      ...(isUuidV7(compilation.sketch_revision_id)
-        ? { sketch_revision_id: compilation.sketch_revision_id }
+      ...(isUuidV7(compilation.screen_revision_id)
+        ? { screen_revision_id: compilation.screen_revision_id }
         : {}),
       analysis_run_id: compilation.analysis_run_id,
       graph_version: compilation.graph_version,
@@ -1186,8 +1186,8 @@ function sameCompilation(first, current) {
     current.project.id === first.project.id &&
     current.project.graph_version === first.project.graph_version &&
     current.compilation.id === first.compilation.id &&
-    current.compilation.sketch_revision_id ===
-      first.compilation.sketch_revision_id &&
+    current.compilation.screen_revision_id ===
+      first.compilation.screen_revision_id &&
     current.compilation.analysis_run_id === first.compilation.analysis_run_id &&
     current.compilation.graph_version === first.compilation.graph_version &&
     current.compilation.head_source_sha256 ===

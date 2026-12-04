@@ -24,7 +24,7 @@ remain human-readable text on standard error with exit 2. Unexpected programming
 If the service does not advertise live screen files, update it to API 0.11.0 or a later patch on that API line. The CLI
 stops before uploading a new board. A pending publication replays its saved request.
 
-`sketch_review_failed` describes a Project-start, publication or reviewed-source problem. Retry an interrupted
+`screen_review_failed` describes a Project-start, publication or reviewed-source problem. Retry an interrupted
 start from the same directory. A fresh publication refused with a client error other than an HTTP 408 clears its
 pending request. Correct the rejected draft or login, or wait for the rate limit, then publish again.
 
@@ -38,7 +38,7 @@ changed, a successful replay returns the recovered revision ID and a `next_step`
 If replay keeps timing out or returning a server error, keep the planning folder and its pending request intact.
 Reopen the Project URL to inspect the hosted board and continue the walkthrough using local HTML. To continue
 publishing before the original submission can be resolved, start a separate Project with `project start` in a new
-folder. Copy only the working Plan and `sketches/` there. Publish, share the new Project URL and obtain approval
+folder. Copy only the working Plan and `screens/` there. Publish, share the new Project URL and obtain approval
 for its new revision. The original Project and pending request remain available for recovery.
 
 Hosted Plan pushes, subsequent Plan-only pushes, screen publications and root adoption reserve the planning folder while they run. Wait for the
@@ -51,21 +51,21 @@ For a root-output journal, follow the root-adoption recovery instructions below.
 
 The service problem appears in `response` when the CLI can verify its shape:
 
-- `409 sketch_review_conflict` in `sketch_review_failed` means the submitted revision conflicts with the hosted
+- `409 screen_review_conflict` in `screen_review_failed` means the submitted revision conflicts with the hosted
   Project. Open the Project URL, inspect the current review and reconcile its changes locally. Then run
-  `firstdraft sketches publish --after <current-review-id> --head <current-head-sha256>` using the identities
+  `firstdraft screens publish --after <current-review-id> --head <current-head-sha256>` using the identities
   returned in `response.current_review.id` and `response.head_sha256`. Use `none` for a missing review or Head.
   An interrupted rebased publication accepts the same two options on replay.
-- `412 sketch_review_changed` in `compilation_start_rejected` means the service declined to start Compile for the
+- `412 screen_review_changed` in `compilation_start_rejected` means the service declined to start Compile for the
   requested review and Plan. Inspect the current revision and Head, reconcile and publish any changes, and obtain
   approval for the revision before passing it to `plan compile --revision`. When graph versions differ, the Plan
   passed through another generation even if its current bytes match an older review.
 - A CLI that publishes captured images can receive `422 invalid_review_theme` when previewing the working Plan.
   Correct the presets or override tokens in `application.appearance.web_theme` and publish again.
-- `422 invalid_sketch_review` in `sketch_review_failed` means the service rejected the review bundle. Read
-  `response.detail`. If a file is missing, add the referenced local asset to `sketches/board.json` or correct the
+- `422 invalid_screen_review` in `screen_review_failed` means the service rejected the review bundle. Read
+  `response.detail`. If a file is missing, add the referenced local asset to `screens/board.json` or correct the
   path in the indicated screen or stylesheet. Correct the draft and publish again. A rejected Plan can instead return `response.diagnostics`; use those to fix the Plan.
-- `413 sketch_quota_reached` in `sketch_review_failed` means the Project reached its stored review limit. A
+- `413 screen_quota_reached` in `screen_review_failed` means the Project reached its stored review limit. A
   smaller source bundle may fit if only the stored byte budget is limiting it. At the revision-count limit, continue
   the walkthrough using local HTML.
 
@@ -75,7 +75,7 @@ the hosted endpoint, use local HTML for the walkthrough until the service and CL
 ## Project setup recovery
 
 `plan_setup_unavailable` means the read failed. Retry after a network interruption or a temporary service error.
-For `404 setup_not_found`, confirm the revision ID from this Project's `sketches publish` receipt. A Project started for hosted screen review needs its first publication. In a Plan-only Project, push the Plan and read Setup without `--revision`.
+For `404 setup_not_found`, confirm the revision ID from this Project's `screens publish` receipt. A Project started for hosted screen review needs its first publication. In a Plan-only Project, push the Plan and read Setup without `--revision`.
 If a fresh application clone returns `404 project_not_found`, check the origin selected for login and use
 `--staging` when the app belongs to staging.
 
@@ -347,7 +347,7 @@ again. First Draft refuses to resolve an item that is still resolved, with `main
 
 | Commands                                                   | `error`                                                                                            | Exit | Meaning                                                                                                                      |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---: | ---------------------------------------------------------------------------------------------------------------------------- |
-| Hosted screens commands and reviewed source handoff        | `sketch_review_failed`                                                                             |    1 | Repair the Project, publication or source handoff ([recovery](#screen-review-recovery)).                                     |
+| Hosted screens commands and reviewed source handoff        | `screen_review_failed`                                                                             |    1 | Repair the Project, publication or source handoff ([recovery](#screen-review-recovery)).                                     |
 | Any leaf command                                           | `invalid_arguments`                                                                                |    2 | Syntax was invalid; no request was made.                                                                                     |
 | Network commands except `logout`                           | `update_required`, `api_contract_unsupported`                                                      |    1 | First Draft needs a newer plugin or CLI, or serves another API contract ([recovery](#update-and-limit-errors)).              |
 | Network commands except `logout`                           | `rate_limited`                                                                                     |    1 | First Draft refused a request at a limit; `retry_at` says when to try again.                                                 |

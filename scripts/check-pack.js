@@ -53,7 +53,7 @@ if (result.status !== 0) {
     "src/commands/plan-setup.js",
     "src/commands/plan-status.js",
     "src/commands/report.js",
-    "src/commands/sketches.js",
+    "src/commands/screens.js",
     "src/commands/start.js",
     "src/compilation-artifact.js",
     "src/credentials.js",
@@ -63,8 +63,9 @@ if (result.status !== 0) {
     "src/plan-state.js",
     "src/review-theme.js",
     "src/root-output.js",
+    "src/screen-sources.js",
+
     "src/service-client.js",
-    "src/sketch-sources.js",
     "src/uuid-v7.js",
     "src/version.js",
   ]);
