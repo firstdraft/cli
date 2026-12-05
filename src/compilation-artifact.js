@@ -27,11 +27,11 @@ import {
 export const ARTIFACT_MEDIA_TYPE =
   "application/vnd.firstdraft.compilation-artifact+json";
 export const ARTIFACT_FORMAT = "firstdraft.compilation-artifact/1";
-export const FOUNDATION_PLAN_FORMAT = "firstdraft.foundation-plan.sketch/0.24";
+export const FOUNDATION_PLAN_FORMAT = "firstdraft.foundation-plan/0.25";
 // The one place the CLI names the Rails target profile: plan init writes it,
 // artifact validation accepts only it, and the documentation test requires
 // the docs to name only it. The value is the profile of this release.
-export const RAILS_TARGET_PROFILE = "rails-sketch/2026-11";
+export const RAILS_TARGET_PROFILE = "rails/2026-12-04";
 export const MAX_ARTIFACT_BYTES = 128 * 1024 * 1024;
 
 const ARTIFACT_KEYS = ["format", "provenance", "manifest_sha256", "files"];
@@ -279,9 +279,9 @@ export function releaseCompilationOutputTarget(target) {
 /**
  * @param {ValidatedCompilationArtifact} artifact
  * @param {string | import("./root-output.js").RootOutputTarget} target
- * @param {Map<string,Buffer>} [sketchFiles]
+ * @param {Map<string,Buffer>} [screenFiles]
  */
-export function materializeCompilationArtifact(artifact, target, sketchFiles) {
+export function materializeCompilationArtifact(artifact, target, screenFiles) {
   if (typeof target !== "string") {
     try {
       return materializeRootOutput(target, artifact, {
@@ -295,9 +295,9 @@ export function materializeCompilationArtifact(artifact, target, sketchFiles) {
           });
         },
         verifyDesign: (designDirectory) => {
-          if (sketchFiles) {
-            const archive = path.join(designDirectory, "sketches");
-            for (const [name, bytes] of sketchFiles) {
+          if (screenFiles) {
+            const archive = path.join(designDirectory, "screens");
+            for (const [name, bytes] of screenFiles) {
               const selected = path.join(archive, name);
               if (
                 realpathSync(selected) !== selected ||
@@ -305,7 +305,7 @@ export function materializeCompilationArtifact(artifact, target, sketchFiles) {
                 !readFileSync(selected).equals(bytes)
               ) {
                 throw new RootOutputMaterializationError(
-                  "The archived sketch sources changed after review.",
+                  "The archived screen sources changed after review.",
                   "reviewed_sources_changed",
                 );
               }
@@ -335,12 +335,12 @@ export function materializeCompilationArtifact(artifact, target, sketchFiles) {
     writeArtifactTree(artifact.files, temporaryDirectory);
     applyMode(temporaryDirectory, DIRECTORY_MODE);
     verifyArtifactTree(artifact.files, temporaryDirectory);
-    if (sketchFiles) {
+    if (screenFiles) {
       const design = path.join(temporaryDirectory, ".firstdraft", "design");
       mkdirSync(design, { recursive: true });
-      const root = path.join(design, "sketches");
+      const root = path.join(design, "screens");
       mkdirSync(root);
-      for (const [name, bytes] of sketchFiles) {
+      for (const [name, bytes] of screenFiles) {
         const file = path.join(root, name);
         mkdirSync(path.dirname(file), { recursive: true });
         writeFileSync(file, bytes, { flag: "wx" });

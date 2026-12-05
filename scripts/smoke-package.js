@@ -134,7 +134,7 @@ try {
 
   for (const args of [
     ["project", "start"],
-    ["sketches", "publish"],
+    ["screens", "publish"],
   ]) {
     assertHandledFailure(
       spawnPackedCli([...args, "--unknown"], installationDirectory),

@@ -1243,7 +1243,7 @@ function applicationClone(
     project: { id: PROJECT_ID, graph_version: 3 },
     analysis: { release: "analysis" },
     compiler_release: "compiler",
-    target: { id: "rails", profile: "rails-sketch/2026-11" },
+    target: { id: "rails", profile: "rails/2026-12-04" },
     gaps: [],
   }),
 ) {

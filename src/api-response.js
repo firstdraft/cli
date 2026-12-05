@@ -32,9 +32,9 @@ export const SERVICE_ROUTES = {
     method: "GET",
     path: "/v1/projects/{project_id}/review-theme",
   },
-  publishSketches: {
+  publishScreens: {
     method: "PUT",
-    path: "/v1/projects/{project_id}/sketch-reviews/{revision_id}",
+    path: "/v1/projects/{project_id}/screen-reviews/{revision_id}",
   },
   pushPlan: {
     method: "PUT",
@@ -215,8 +215,8 @@ export function reviewConflict(response, body) {
   )
     return null;
   if (!(
-    (body.code === "sketch_review_changed" && body.status === 412) ||
-    (body.code === "sketch_review_conflict" && body.status === 409)
+    (body.code === "screen_review_changed" && body.status === 412) ||
+    (body.code === "screen_review_conflict" && body.status === 409)
   ))
     return null;
   const review = body.current_review;
