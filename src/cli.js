@@ -96,9 +96,9 @@ import {
 } from "./commands/maintain.js";
 import {
   startProject,
-  publishSketches,
-  SketchError,
-} from "./commands/sketches.js";
+  publishScreens,
+  ScreenError,
+} from "./commands/screens.js";
 import { initializePlan } from "./commands/plan-init.js";
 import {
   PlanSetupUnavailableError,
@@ -184,8 +184,8 @@ Commands:
   note         Send a note about a problem with First Draft
   plan         Work with Foundation Plans
   project      Start or reopen a hosted Project
-  sketches     Publish a board and its working Foundation Plan
   report       Send a progress or failure report to First Draft
+  screens      Publish a board and its working Foundation Plan
   start        Check versions, login, and reports before other work
 
 Options:
@@ -1184,8 +1184,8 @@ export async function run({
     });
   }
 
-  if (argv[0] === "project" || argv[0] === "sketches") {
-    return runSketchCommand({
+  if (argv[0] === "project" || argv[0] === "screens") {
+    return runScreenCommand({
       argv,
       stdout,
       stderr,
@@ -1751,9 +1751,9 @@ async function runCompilationDownload({
     writeJson(stdout, result);
     return 0;
   } catch (error) {
-    if (error instanceof SketchError) {
+    if (error instanceof ScreenError) {
       writeJson(stderr, {
-        error: "sketch_review_failed",
+        error: "screen_review_failed",
         detail: error.message,
       });
       return 1;
@@ -3570,8 +3570,8 @@ async function runPlanCompile({
 
 /** @param {Writer} writer @param {unknown} error */
 function writePlanCompileError(writer, error) {
-  if (error instanceof SketchError) {
-    writeJson(writer, { error: "sketch_review_failed", detail: error.message });
+  if (error instanceof ScreenError) {
+    writeJson(writer, { error: "screen_review_failed", detail: error.message });
     return 1;
   }
   const stopStatus = writeServiceStop(writer, error);
@@ -5241,7 +5241,7 @@ function isRecord(value) {
 }
 
 /** @param {ServiceCommandOptions} options */
-async function runSketchCommand({
+async function runScreenCommand({
   argv,
   stdout,
   stderr,
@@ -5257,9 +5257,9 @@ async function runSketchCommand({
 }) {
   const start = argv[0] === "project";
   const subcommand = start ? "start" : "publish";
-  const group = start ? "project" : "sketches";
+  const group = start ? "project" : "screens";
   const command = `firstdraft ${group} ${subcommand}`;
-  const help = `Usage: ${command} [--staging]${start ? "" : " [--after <revision> --head <sha256>]"}\n${start ? "Create or reopen this directory's hosted Project before drafting its Plan." : "Publish the screen files declared in sketches/board.json with the local Foundation Plan."}\n`;
+  const help = `Usage: ${command} [--staging]${start ? "" : " [--after <revision> --head <sha256>]"}\n${start ? "Create or reopen this directory's hosted Project before drafting its Plan." : "Publish the screen files declared in screens/board.json with the local Foundation Plan."}\n`;
   if (argv[1] !== subcommand)
     return runCommandGroup(
       { argv: argv.slice(1), stdout, stderr },
@@ -5320,7 +5320,7 @@ async function runSketchCommand({
     const result = await service.settle(
       start
         ? startProject({ cwd: cwd ?? getCwd(), ...auth })
-        : publishSketches({
+        : publishScreens({
             throwIfStopped: service.throwIfStopped,
             cwd: cwd ?? getCwd(),
             ...auth,
@@ -5338,7 +5338,7 @@ async function runSketchCommand({
       return 1;
     }
     if (
-      error instanceof SketchError &&
+      error instanceof ScreenError &&
       isAuthenticationProblem(error.status, error.response)
     ) {
       writeAuthenticationRequired(
@@ -5357,24 +5357,24 @@ async function runSketchCommand({
     }
     if (error instanceof SyntaxError) {
       writeJson(stderr, {
-        error: "sketch_review_failed",
+        error: "screen_review_failed",
         detail: "A local review or Plan file contains invalid JSON.",
       });
       return 1;
     }
     if (
-      error instanceof SketchError ||
+      error instanceof ScreenError ||
       error instanceof PlanPushLocalError ||
       error instanceof PlanPushNetworkError ||
       error instanceof PlanPushProtocolError ||
       isFileSystemError(error)
     ) {
       writeJson(stderr, {
-        error: "sketch_review_failed",
+        error: "screen_review_failed",
         detail: isFileSystemError(error)
           ? "Could not read or save the local screen files. Check the planning directory and retry."
           : error.message,
-        ...(error instanceof SketchError && error.status
+        ...(error instanceof ScreenError && error.status
           ? { status: error.status, response: error.response }
           : {}),
       });

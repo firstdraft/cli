@@ -37,10 +37,10 @@ import {
   digest,
   sourceManifest,
   loadSources,
-  SketchError,
-} from "../sketch-sources.js";
+  ScreenError,
+} from "../screen-sources.js";
 import { publicationTheme } from "../review-theme.js";
-export { SketchError };
+export { ScreenError };
 const privateWrite = { flag: "wx", mode: 0o600, flush: true };
 /** @param {string} file @param {unknown} data @param {boolean} [exclusive] */
 function save(file, data, exclusive = false) {
@@ -83,7 +83,7 @@ export async function startProject({
   }
   const state = existing ?? readPlanState({ cwd });
   if (!state.reserved)
-    throw new SketchError(
+    throw new ScreenError(
       "This planning directory already has a Plan. Resume its existing workflow.",
     );
   const response = await sendRequest(
@@ -99,7 +99,7 @@ export async function startProject({
   );
   const body = await readResponseBody(response);
   if (![200, 201].includes(response.status))
-    throw new SketchError(
+    throw new ScreenError(
       "First Draft could not open the Project. Check the service URL and retry in this directory.",
       response.status,
       problem(response, body),
@@ -110,15 +110,15 @@ export async function startProject({
     body?.project?.id !== state.project_id ||
     ![url, "/projects/" + state.project_id].includes(body.project.url)
   )
-    throw new SketchError("Unexpected Project identity in the response.");
+    throw new ScreenError("Unexpected Project identity in the response.");
   return { project: { id: state.project_id, url } };
 }
 
 /** @param {string} cwd @param {string} [revision] */
 function readReview(cwd, revision) {
   const file = revision
-    ? path.join(cwd, ".firstdraft", "sketch-reviews", revision + ".json")
-    : path.join(cwd, ".firstdraft", "sketch-review.json");
+    ? path.join(cwd, ".firstdraft", "screen-reviews", revision + ".json")
+    : path.join(cwd, ".firstdraft", "screen-review.json");
   if (!existsSync(file)) return null;
   /** @type {{id:string,plan_sha256:string,files:Record<string,string>}} */
   const receipt = JSON.parse(readLocalFile(file, 1024 * 1024).toString());
@@ -128,19 +128,19 @@ function readReview(cwd, revision) {
     !receipt.files ||
     !/^[a-f0-9]{64}$/.test(receipt.plan_sha256)
   )
-    throw new SketchError("Invalid local screen review receipt.");
+    throw new ScreenError("Invalid local screen review receipt.");
   return receipt;
 }
 /** @typedef {Options & {throwIfStopped?:()=>void, after?:string, head?:string}} PublishOptions */
 /** @param {PublishOptions} options */
-export async function publishSketches(options) {
+export async function publishScreens(options) {
   return withPlanStateLock(path.join(options.cwd, ".firstdraft"), () =>
-    publishCurrentSketches(options),
+    publishCurrentScreens(options),
   );
 }
 
 /** @param {PublishOptions} options */
-async function publishCurrentSketches({
+async function publishCurrentScreens({
   cwd,
   apiUrl,
   fetchFunction,
@@ -152,20 +152,20 @@ async function publishCurrentSketches({
   const dir = path.join(cwd, ".firstdraft");
   const state = readPlanState({ cwd });
   if (!state.reserved && !(state.api_url && state.foundation_plan_etag))
-    throw new SketchError(
+    throw new ScreenError(
       "Start a hosted Project or push this Plan once before publishing screens.",
     );
   const origin = resolveApiUrl(apiUrl, state.api_url);
   if (hasTokenFor && !hasTokenFor(origin))
     throw new ApiAuthenticationRequiredError();
-  const pendingFile = path.join(dir, "sketch-pending.json");
+  const pendingFile = path.join(dir, "screen-pending.json");
   const replay = existsSync(pendingFile);
   const planFile = path.join(dir, "foundation-plan.json");
   if (!replay) {
     const previous = after === "none" ? null : (after ?? readReview(cwd)?.id);
     const planBytes = readLocalFile(planFile, 1024 * 1024);
     if (!isUtf8(planBytes))
-      throw new SketchError("The Foundation Plan must contain valid UTF-8.");
+      throw new ScreenError("The Foundation Plan must contain valid UTF-8.");
     const { source: plan_source } = await publicationTheme(
       planBytes.toString("utf8"),
       origin,
@@ -174,7 +174,7 @@ async function publishCurrentSketches({
       throwIfStopped,
     );
     if (Buffer.byteLength(plan_source) > 1024 * 1024)
-      throw new SketchError(
+      throw new ScreenError(
         "The working Foundation Plan exceeds 1 MiB after applying its theme.",
       );
     const sources = loadSources(cwd, true);
@@ -190,9 +190,9 @@ async function publishCurrentSketches({
       manifest,
     });
     if (Buffer.byteLength(body) > 24 * 1024 * 1024)
-      throw new SketchError("The review bundle exceeds 24 MiB.");
+      throw new ScreenError("The review bundle exceeds 24 MiB.");
     if (!readLocalFile(planFile, 1024 * 1024).equals(planBytes))
-      throw new SketchError(
+      throw new ScreenError(
         "The working Plan changed during publication. Publish the current draft again.",
       );
     save(
@@ -215,26 +215,26 @@ async function publishCurrentSketches({
     readLocalFile(pendingFile, 52 * 1024 * 1024).toString(),
   );
   if (!isUuidV7(pending.id))
-    throw new SketchError("The pending review ID is invalid.");
+    throw new ScreenError("The pending review ID is invalid.");
   const request = JSON.parse(pending.body);
   if (
     after &&
     (request.previous_revision_id !== (after === "none" ? null : after) ||
       request.expected_plan_sha256 !== (head === "none" ? null : head))
   )
-    throw new SketchError(
-      "The pending publication has different preconditions. Run sketches publish without options to replay it.",
+    throw new ScreenError(
+      "The pending publication has different preconditions. Run screens publish without options to replay it.",
     );
   const response = await sendRequest(
     fetchFunction,
-    serviceEndpoint(SERVICE_ROUTES.publishSketches, origin, {
+    serviceEndpoint(SERVICE_ROUTES.publishScreens, origin, {
       project_id: state.project_id,
       revision_id: pending.id,
     }),
     {
       headers: {
         Accept: "application/json",
-        "Content-Type": "application/vnd.firstdraft.sketch-review+json",
+        "Content-Type": "application/vnd.firstdraft.screen-review+json",
       },
       body: pending.body,
       redirect: "error",
@@ -254,20 +254,20 @@ async function publishCurrentSketches({
     const resolvedRevision =
       rejection &&
       (("code" in rejection &&
-        ((rejection.code === "invalid_sketch_review" &&
+        ((rejection.code === "invalid_screen_review" &&
           response.status === 422) ||
-          (rejection.code === "sketch_review_conflict" &&
+          (rejection.code === "screen_review_conflict" &&
             response.status === 409) ||
           (rejection.code === "compilation_active" &&
             response.status === 409) ||
-          (rejection.code === "invalid_sketch_review" &&
+          (rejection.code === "invalid_screen_review" &&
             response.status === 422) ||
-          (rejection.code === "sketch_quota_reached" &&
+          (rejection.code === "screen_quota_reached" &&
             response.status === 413))) ||
         ("diagnostics" in rejection && response.status === 422));
     if (refusedThisRequest && (!replay || resolvedRevision))
       unlinkSync(pendingFile);
-    throw new SketchError(
+    throw new ScreenError(
       "First Draft declined the screen review. Inspect the current review and repair the draft.",
       response.status,
       rejection,
@@ -283,7 +283,7 @@ async function publishCurrentSketches({
     body?.review?.plan_sha256 !== sha ||
     body?.foundation_plan?.source_sha256 !== sha
   )
-    throw new SketchError(
+    throw new ScreenError(
       "Unexpected review identity. Retry the same publication.",
     );
   let localPlanChanged = false;
@@ -312,7 +312,7 @@ async function publishCurrentSketches({
     });
   }
   const receipt = { id: pending.id, plan_sha256: sha, files: pending.files };
-  const archive = path.join(dir, "sketch-reviews");
+  const archive = path.join(dir, "screen-reviews");
   mkdirSync(archive, { recursive: true, mode: 0o700 });
   const previous = readReview(cwd);
   if (previous) {
@@ -320,22 +320,22 @@ async function publishCurrentSketches({
     if (!existsSync(oldFile)) save(oldFile, previous);
   }
   save(path.join(archive, pending.id + ".json"), receipt);
-  save(path.join(dir, "sketch-review.json"), receipt);
+  save(path.join(dir, "screen-review.json"), receipt);
   unlinkSync(pendingFile);
   let nextStep;
   if (localPlanChanged)
     nextStep =
-      "The working Plan changed after publication began. Reconcile published_web_theme with application.appearance.web_theme in the current draft, then run firstdraft sketches publish again.";
+      "The working Plan changed after publication began. Reconcile published_web_theme with application.appearance.web_theme in the current draft, then run firstdraft screens publish again.";
   else {
     try {
       reviewedSources(cwd, pending.id);
     } catch (error) {
       if (!(
-        error instanceof SketchError || error instanceof PlanStateLocalError
+        error instanceof ScreenError || error instanceof PlanStateLocalError
       ))
         throw error;
       nextStep =
-        "The current planning files differ from this review. Run firstdraft sketches publish again to publish the current draft.";
+        "The current planning files differ from this review. Run firstdraft screens publish again to publish the current draft.";
     }
   }
   return {
@@ -362,7 +362,7 @@ export function reviewedSources(cwd, revision, retained = false) {
   } catch (error) {
     if (!isFileSystemError(error) && !(error instanceof SyntaxError))
       throw error;
-    throw new SketchError(
+    throw new ScreenError(
       "Restore the approved board, source files and local review receipt before Compile.",
     );
   }
@@ -379,13 +379,13 @@ function loadReviewedSources(cwd, revision, retained) {
       existsSync(path.join(cwd, ".firstdraft", "state.json")) &&
       readPlanState({ cwd }).reserved
     )
-      throw new SketchError(
+      throw new ScreenError(
         "Publish the screens and obtain approval for the revision before Compile.",
       );
     return;
   }
   if (!receipt || receipt.id !== revision)
-    throw new SketchError(
+    throw new ScreenError(
       retained
         ? "Restore the local receipt for this Compilation’s screen revision in the planning folder before downloading."
         : "Compile with --revision followed by the approved screen revision ID.",
@@ -400,7 +400,7 @@ function loadReviewedSources(cwd, revision, retained) {
       ([name, bytes]) => digest(bytes) !== receipt.files[name],
     )
   )
-    throw new SketchError(
+    throw new ScreenError(
       "The Plan or screen sources changed since review. Publish and review the changes before Compile.",
     );
   return { files: sources.files, planSha256: receipt.plan_sha256 };

@@ -29,7 +29,7 @@ const STALE_ANALYSIS_ID = "01900000-0000-7000-8000-000000002005";
 const COMPILATION_ID = "01900000-0000-7000-8000-000000002003";
 const API_TOKEN = `fd_${"a".repeat(43)}`;
 const PLAN_SOURCE = Buffer.from(
-  '{"format":"firstdraft.foundation-plan.sketch/0.24","application":{"key":"movie_catalog","name":"Movie Catalog"}}\n',
+  '{"format":"firstdraft.foundation-plan/0.25","application":{"key":"movie_catalog","name":"Movie Catalog"}}\n',
 );
 const HEAD_SHA256 = sha256(PLAN_SOURCE);
 const ETAG = `"sha256:${HEAD_SHA256}"`;
@@ -1121,7 +1121,7 @@ function acceptedPlanBody(graphVersion = 1) {
   return {
     project: { id: PROJECT_ID, graph_version: graphVersion },
     foundation_plan: {
-      format: "firstdraft.foundation-plan.sketch/0.24",
+      format: "firstdraft.foundation-plan/0.25",
       source_sha256: HEAD_SHA256,
     },
     diagnostics: [],
@@ -1451,8 +1451,8 @@ for (const outputName of [".", "application"]) {
       reserved: true,
     });
     const revision = "01900000-0000-7000-8000-000000002011";
-    const sketches = path.join(cwd, "sketches");
-    mkdirSync(sketches);
+    const screensDirectory = path.join(cwd, "screens");
+    mkdirSync(screensDirectory);
     const sources = {
       "ballot.html":
         "<link rel='stylesheet' href='theme.css'><button>Submit</button>",
@@ -1463,9 +1463,9 @@ for (const outputName of [".", "application"]) {
       }),
     };
     for (const [name, source] of Object.entries(sources))
-      writeFileSync(path.join(sketches, name), source);
+      writeFileSync(path.join(screensDirectory, name), source);
     writeFileSync(
-      path.join(cwd, ".firstdraft", "sketch-review.json"),
+      path.join(cwd, ".firstdraft", "screen-review.json"),
       JSON.stringify({
         id: revision,
         plan_sha256: HEAD_SHA256,
@@ -1485,7 +1485,7 @@ for (const outputName of [".", "application"]) {
       ...selectedCompilation,
       compilation: {
         ...selectedCompilation.compilation,
-        sketch_revision_id: revision,
+        screen_revision_id: revision,
       },
     };
     const responses = [
@@ -1512,12 +1512,12 @@ for (const outputName of [".", "application"]) {
       ["GET", "POST", "GET"],
     );
     const headers = new Headers(calls[1]?.init.headers);
-    assert.equal(headers.get("FirstDraft-Sketch-Revision"), revision);
+    assert.equal(headers.get("FirstDraft-Screen-Revision"), revision);
     assert.equal(headers.get("If-Match"), ETAG);
     for (const [name, source] of Object.entries(sources))
       assert.equal(
         readFileSync(
-          path.join(cwd, outputName, ".firstdraft", "design", "sketches", name),
+          path.join(cwd, outputName, ".firstdraft", "design", "screens", name),
           "utf8",
         ),
         source,

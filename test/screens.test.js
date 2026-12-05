@@ -12,10 +12,11 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import {
   startProject,
-  publishSketches as publishWithTheme,
+  publishScreens as publishWithTheme,
   reviewedSources,
-} from "../src/commands/sketches.js";
-import { digest, loadSources } from "../src/sketch-sources.js";
+} from "../src/commands/screens.js";
+import { digest, loadSources } from "../src/screen-sources.js";
+import { FOUNDATION_PLAN_FORMAT } from "../src/compilation-artifact.js";
 import { initializePlan } from "../src/commands/plan-init.js";
 import { prepareRootOutput, releaseRootOutput } from "../src/root-output.js";
 import { pushPlan } from "../src/commands/plan-push.js";
@@ -31,7 +32,7 @@ function liveTheme(selection) {
 }
 
 /** @param {Parameters<typeof publishWithTheme>[0]} options */
-function publishSketches(options) {
+function publishScreens(options) {
   return publishWithTheme({
     ...options,
     fetchFunction: (input, request) =>
@@ -44,16 +45,16 @@ function publishSketches(options) {
 const apiUrl = "https://firstdraft.test";
 /** @param {import("node:test").TestContext} t */
 function directory(t) {
-  const cwd = mkdtempSync(path.join(tmpdir(), "firstdraft-sketches-"));
+  const cwd = mkdtempSync(path.join(tmpdir(), "firstdraft-screens-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   return cwd;
 }
 /** @param {string} cwd */
 function draw(cwd) {
-  const sketches = path.join(cwd, "sketches");
-  mkdirSync(sketches);
+  const screensDirectory = path.join(cwd, "screens");
+  mkdirSync(screensDirectory);
   writeFileSync(
-    path.join(sketches, "board.json"),
+    path.join(screensDirectory, "board.json"),
     JSON.stringify({
       assets: ["theme.css"],
       screens: [
@@ -68,12 +69,12 @@ function draw(cwd) {
     }),
   );
   writeFileSync(
-    path.join(sketches, "theme.css"),
+    path.join(screensDirectory, "theme.css"),
     "button{margin-top:900px} @media(max-width:500px){button{margin-top:1100px}}",
   );
   writeFileSync(
-    path.join(sketches, "ballot.html"),
-    '<!DOCTYPE html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="theme.css"><button data-sketch-key="submit" data-plan-pointer="/application/name">Submit</button><img alt="avatar"><span data-sketch-key="cafe">Café — Mira’s pick</span>',
+    path.join(screensDirectory, "ballot.html"),
+    '<!DOCTYPE html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="theme.css"><button data-screen-key="submit" data-plan-pointer="/application/name">Submit</button><img alt="avatar"><span data-screen-key="cafe">Café — Mira’s pick</span>',
   );
 }
 
@@ -140,7 +141,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
         /Another command is updating/,
       );
       await assert.rejects(
-        publishSketches({
+        publishScreens({
           ...opts,
           fetchFunction: async () =>
             assert.fail("publication overlapped adoption"),
@@ -154,12 +155,12 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   draw(cwd);
   for (const status of [400, 401, 403, 404, 410, 415, 429]) {
     let captures = 0;
-    const screen = path.join(cwd, "sketches", "ballot.html");
+    const screen = path.join(cwd, "screens", "ballot.html");
     const sourceBefore = readFileSync(screen, "utf8");
     for (const expectedSource of [sourceBefore, sourceBefore + "\n"]) {
       writeFileSync(screen, expectedSource);
       await assert.rejects(
-        publishSketches({
+        publishScreens({
           ...opts,
           fetchFunction: async (_url, req) => {
             captures++;
@@ -180,16 +181,16 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     assert.equal(captures, 2);
   }
   await assert.rejects(
-    publishSketches({
+    publishScreens({
       ...opts,
       hasTokenFor: () => false,
       fetchFunction: async () => assert.fail("wrong origin requested"),
     }),
     ApiAuthenticationRequiredError,
   );
-  assert(!existsSync(path.join(cwd, ".firstdraft", "sketch-pending.json")));
+  assert(!existsSync(path.join(cwd, ".firstdraft", "screen-pending.json")));
   await assert.rejects(
-    publishSketches({
+    publishScreens({
       ...opts,
       fetchFunction: async () => {
         throw Error("invalid review response lost");
@@ -197,14 +198,14 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     }),
   );
   await assert.rejects(
-    publishSketches({
+    publishScreens({
       ...opts,
       fetchFunction: async () =>
         Response.json(
           {
-            title: "Invalid sketch review",
+            title: "Invalid screen review",
             status: 422,
-            code: "invalid_sketch_review",
+            code: "invalid_screen_review",
             detail: "Unknown Plan reference",
           },
           {
@@ -215,10 +216,10 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     }),
     /declined/,
   );
-  assert(!existsSync(path.join(cwd, ".firstdraft", "sketch-pending.json")));
+  assert(!existsSync(path.join(cwd, ".firstdraft", "screen-pending.json")));
   let sent = "";
   await assert.rejects(
-    publishSketches({
+    publishScreens({
       ...opts,
       fetchFunction: async (_input, request) => {
         sent = String(request?.body);
@@ -228,7 +229,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   );
   for (const status of [401, 403, 404, 429]) {
     await assert.rejects(
-      publishSketches({
+      publishScreens({
         ...opts,
         fetchFunction: async (_input, request) => {
           assert.equal(request?.body, sent);
@@ -237,7 +238,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
       }),
       /declined/,
     );
-    assert(existsSync(path.join(cwd, ".firstdraft", "sketch-pending.json")));
+    assert(existsSync(path.join(cwd, ".firstdraft", "screen-pending.json")));
   }
   /** @type {typeof fetch} */
   const accepted = async (input, request) => {
@@ -269,7 +270,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   const inFlight = new Promise((resolve) => {
     markInFlight = () => resolve(undefined);
   });
-  const delayed = publishSketches({
+  const delayed = publishScreens({
     ...opts,
     fetchFunction: async (input, request) => {
       const response = await accepted(input, request);
@@ -285,7 +286,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     });
 
   await assert.rejects(
-    publishSketches({
+    publishScreens({
       ...opts,
       fetchFunction: async () => assert.fail("busy retry sent a request"),
     }),
@@ -296,7 +297,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   const files = reviewedSources(cwd, review.review.id);
   // Pilot checkouts have only the current receipt when upgraded.
   rmSync(
-    path.join(cwd, ".firstdraft", "sketch-reviews", review.review.id + ".json"),
+    path.join(cwd, ".firstdraft", "screen-reviews", review.review.id + ".json"),
   );
   assert(files?.files.has("theme.css"));
   assert.throws(() => reviewedSources(cwd, generateUuidV7()));
@@ -305,19 +306,19 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     /Restore the local receipt/,
   );
   writeFileSync(
-    path.join(cwd, "sketches", "theme.css"),
+    path.join(cwd, "screens", "theme.css"),
     "body{color:darkgreen}",
   );
   assert.throws(() => reviewedSources(cwd, review.review.id), /changed/);
   await assert.rejects(
-    publishSketches({
+    publishScreens({
       ...opts,
       fetchFunction: async (_input, request) => {
         const draft = JSON.parse(String(request?.body));
         assert.equal(draft.previous_revision_id, review.review.id);
         assert.equal(draft.expected_plan_sha256, review.review.plan_sha256);
         return Response.json(
-          { code: "sketch_review_conflict" },
+          { code: "screen_review_conflict" },
           { status: 409 },
         );
       },
@@ -328,7 +329,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   const latestHead = "1".repeat(64);
   const rebase = { ...opts, after: latestId, head: latestHead };
   await assert.rejects(
-    publishSketches({
+    publishScreens({
       ...rebase,
       fetchFunction: async () => {
         throw Error("lost rebase response");
@@ -336,17 +337,17 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     }),
   );
   await assert.rejects(
-    publishSketches({
+    publishScreens({
       ...rebase,
       after: generateUuidV7(),
       fetchFunction: accepted,
     }),
     /different preconditions/,
   );
-  const theme = path.join(cwd, "sketches", "theme.css");
+  const theme = path.join(cwd, "screens", "theme.css");
   const currentTheme = readFileSync(theme);
   writeFileSync(theme, "button{color:blue}");
-  const replacement = await publishSketches({
+  const replacement = await publishScreens({
     ...opts,
     after: latestId,
     head: latestHead,
@@ -367,7 +368,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   });
   assert.match(
     replacement.next_step ?? "",
-    /Run firstdraft sketches publish again/,
+    /Run firstdraft screens publish again/,
   );
   const approvedTheme = files?.files.get("theme.css");
   assert(approvedTheme);
@@ -380,7 +381,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   const source = readFileSync(planPath);
   const nextSource = Buffer.concat([source, Buffer.from(" ")]);
   const newHead = digest(nextSource);
-  await publishSketches({
+  await publishScreens({
     ...opts,
     fetchFunction: async (input) => {
       writeFileSync(planPath, nextSource);
@@ -412,7 +413,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     ...opts,
     fetchFunction: async () => {
       await assert.rejects(
-        publishSketches({
+        publishScreens({
           ...opts,
           fetchFunction: async () =>
             assert.fail("busy publication sent a request"),
@@ -437,19 +438,19 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   );
   writeFileSync(planPath, Buffer.from([0x22, 0xff, 0x22]));
   await assert.rejects(
-    publishSketches({
+    publishScreens({
       ...opts,
       fetchFunction: accepted,
     }),
     /UTF-8/,
   );
-  assert(!existsSync(path.join(cwd, ".firstdraft", "sketch-pending.json")));
+  assert(!existsSync(path.join(cwd, ".firstdraft", "screen-pending.json")));
 });
 
 test("review conflicts preserve both service preconditions, including an empty Head", () => {
   for (const [status, code] of /** @type {const} */ ([
-    [409, "sketch_review_conflict"],
-    [412, "sketch_review_changed"],
+    [409, "screen_review_conflict"],
+    [412, "screen_review_changed"],
   ])) {
     for (const current_review of [
       null,
@@ -518,11 +519,11 @@ test("a selected theme reaches the Plan and the replayed revision", async (t) =>
   const font = readFileSync(
     new URL("./fixtures/triangle.woff2", import.meta.url),
   );
-  const boardFile = path.join(cwd, "sketches", "board.json");
+  const boardFile = path.join(cwd, "screens", "board.json");
   const board = JSON.parse(readFileSync(boardFile, "utf8"));
   board.assets.push("triangle.woff2");
   writeFileSync(boardFile, JSON.stringify(board));
-  writeFileSync(path.join(cwd, "sketches", "triangle.woff2"), font);
+  writeFileSync(path.join(cwd, "screens", "triangle.woff2"), font);
   const overrides = {
     light: { "--primary": "#123456" },
     dark: {},
@@ -557,13 +558,14 @@ test("a selected theme reaches the Plan and the replayed revision", async (t) =>
       preset,
     );
     assert(body.plan_source.includes(sample));
+    assert.equal(JSON.parse(body.plan_source).format, FOUNDATION_PLAN_FORMAT);
     assert.deepEqual(
       JSON.parse(body.plan_source).application.appearance.web_theme,
       { ...preset, overrides },
     );
     assert.equal(body.manifest.plan_sha256, digestValue);
-    const html = readFileSync(path.join(cwd, "sketches", "ballot.html"));
-    const css = readFileSync(path.join(cwd, "sketches", "theme.css"));
+    const html = readFileSync(path.join(cwd, "screens", "ballot.html"));
+    const css = readFileSync(path.join(cwd, "screens", "theme.css"));
     assert.deepEqual(body.manifest, {
       version: 4,
       plan_sha256: digestValue,
@@ -662,7 +664,7 @@ test("a concurrent edit during publication survives and no publication is sent",
   );
   assert.equal(readFileSync(file, "utf8"), edited);
   assert.equal(
-    existsSync(path.join(cwd, ".firstdraft", "sketch-pending.json")),
+    existsSync(path.join(cwd, ".firstdraft", "screen-pending.json")),
     false,
   );
 });
@@ -799,7 +801,7 @@ test("a refused themed publication preserves the authored Plan when the owner cl
   await assert.rejects(publishWithTheme(options), /declined/);
   assert.equal(readFileSync(file, "utf8"), authored);
   assert.equal(
-    existsSync(path.join(cwd, ".firstdraft", "sketch-pending.json")),
+    existsSync(path.join(cwd, ".firstdraft", "screen-pending.json")),
     false,
   );
   selected = false;
@@ -841,7 +843,7 @@ test("a service stop after reading theme selection prevents publication journali
     /service stopped/,
   );
   assert.equal(
-    existsSync(path.join(cwd, ".firstdraft", "sketch-pending.json")),
+    existsSync(path.join(cwd, ".firstdraft", "screen-pending.json")),
     false,
   );
 });
@@ -903,7 +905,7 @@ test("publication returns the accepted theme for reconciliation when an editor c
 test("publication rejects ambiguous paths, HTML outside the screen list, unsupported resources and oversized bundles", (t) => {
   const cwd = directory(t);
   draw(cwd);
-  const file = path.join(cwd, "sketches", "board.json");
+  const file = path.join(cwd, "screens", "board.json");
   const original = JSON.parse(readFileSync(file, "utf8"));
   for (const [board, message] of /** @type {const} */ ([
     [
@@ -929,7 +931,7 @@ test("publication rejects ambiguous paths, HTML outside the screen list, unsuppo
   }
   writeFileSync(file, JSON.stringify(original));
   writeFileSync(
-    path.join(cwd, "sketches", "theme.css"),
+    path.join(cwd, "screens", "theme.css"),
     Buffer.alloc(18 * 1024 * 1024),
   );
   assert.throws(() => loadSources(cwd, true), /exceeds 24 MiB/);
@@ -973,7 +975,7 @@ test("retry sends persisted version 1 through 3 requests byte for byte with thei
       2,
     );
     writeFileSync(
-      path.join(cwd, ".firstdraft", "sketch-pending.json"),
+      path.join(cwd, ".firstdraft", "screen-pending.json"),
       JSON.stringify({ id, files, body }),
     );
     const result = await publishWithTheme({
@@ -1035,6 +1037,6 @@ test("a service without live screen support leaves the Plan untouched and create
       /Update the First Draft service/,
     );
     assert.deepEqual(readFileSync(file), authored);
-    assert(!existsSync(path.join(cwd, ".firstdraft", "sketch-pending.json")));
+    assert(!existsSync(path.join(cwd, ".firstdraft", "screen-pending.json")));
   }
 });

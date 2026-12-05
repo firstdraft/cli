@@ -8,7 +8,7 @@ import {
   sendRequest,
   serviceEndpoint,
 } from "./api-response.js";
-import { SketchError } from "./sketch-sources.js";
+import { ScreenError } from "./screen-sources.js";
 
 /** @param {any} value */
 const record = (value) =>
@@ -27,7 +27,7 @@ export async function publicationTheme(
     plan = JSON.parse(source);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    throw new SketchError(
+    throw new ScreenError(
       "The working Foundation Plan must contain valid JSON.",
     );
   }
@@ -51,7 +51,7 @@ export async function publicationTheme(
   if (get.status === 404) {
     const problem = descriptor;
     if (problem?.code === "project_not_found" && isProblemBody(get, problem))
-      throw new SketchError(
+      throw new ScreenError(
         "First Draft could not find this Project.",
         404,
         problemProjection(problem),
@@ -62,11 +62,11 @@ export async function publicationTheme(
     (get.status === 200 &&
       get.headers.get("FirstDraft-Screen-Source-Files") !== "1")
   )
-    throw new SketchError(
-      "Update the First Draft service to API 0.10.2 or a later 0.10.x version that supports live screen files, then publish again.",
+    throw new ScreenError(
+      "Update the First Draft service to API 0.11.0 or a later 0.11.x version that supports live screen files, then publish again.",
     );
   if (get.status !== 200)
-    throw new SketchError(
+    throw new ScreenError(
       "First Draft could not read the selected review theme.",
       get.status,
       isProblemBody(get, descriptor)
@@ -77,7 +77,7 @@ export async function publicationTheme(
     !record(descriptor) ||
     !(descriptor.overrides === null || record(descriptor.overrides))
   )
-    throw new SketchError("Unexpected review theme response.");
+    throw new ScreenError("Unexpected review theme response.");
   if (descriptor.overrides === null) return { source };
   if (
     !record(plan?.application) ||
@@ -85,7 +85,7 @@ export async function publicationTheme(
       !record(plan.application.appearance)) ||
     (authored !== undefined && !record(authored))
   )
-    throw new SketchError(
+    throw new ScreenError(
       "Check the application appearance in the working Foundation Plan.",
     );
   const presetKeys = ["brand", "typography", "corners"];
@@ -95,12 +95,12 @@ export async function publicationTheme(
     (Object.keys(base).length === presetKeys.length &&
       presetKeys.every((key) => typeof base[key] === "string"));
   if (!record(descriptor.web_theme) || !validPreset(descriptor.web_theme))
-    throw new SketchError("Unexpected review theme preset.");
+    throw new ScreenError("Unexpected review theme preset.");
   const authoredBase = Object.fromEntries(
     Object.entries(authored ?? {}).filter(([key]) => key !== "overrides"),
   );
   if (!validPreset(authoredBase))
-    throw new SketchError(
+    throw new ScreenError(
       "Use all three preset values or omit them from the working Plan’s web theme.",
     );
   const base = Object.keys(authoredBase).length
@@ -121,7 +121,7 @@ export async function publicationTheme(
         chosen,
       )
     )
-      throw new SketchError(
+      throw new ScreenError(
         "Check the working Plan for duplicate appearance properties.",
       );
   }
