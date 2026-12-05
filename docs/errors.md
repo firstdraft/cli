@@ -255,14 +255,18 @@ credential, but it must continue from the retained ID rather than starting anoth
 
 ## Stuck Compilation recovery
 
-A `422 unsupported_plan_format` in `compilation_start_rejected` means the Project's Head uses an older Plan
-format. Update the local Plan to the format named in `response.detail`. Republish it in the same Project,
-check the new analysis and obtain approval for the updated Plan before compiling. For a screen review, use the new
-revision ID. A previously published screen review still opens with its original Plan.
+A `422 unsupported_plan_format` in `compilation_start_rejected` names the required Plan format in
+`response.detail`. A Project keeps its original target profile. If that profile has been retired,
+start a new Project in a fresh folder. For hosted Screens, run `firstdraft project start` there first.
+Run `firstdraft plan init --name <name>` and copy your authored Plan content into the new Plan, keeping its
+new format and target. For Screens, bring over the files under `screens/`, use `data-screen-key` and
+`data-screen-label` for element selection, and run `firstdraft screens publish`.
+For a Plan-only Project, run `firstdraft plan push`. Check the new analysis and obtain approval before compiling.
+For Screens, use the new revision ID. The original published review still opens.
 
 If `compilation download` encounters an artifact in an earlier Plan format, it reports `invalid_artifact`.
-`compilation status` can still show the retained result. To create an artifact in the current format, republish
-the Plan and approve a new Compile as above.
+`compilation status` can still show the retained result. To generate a current artifact from a retired Project,
+follow the new-Project steps above.
 
 A Project allows one active Compilation. While one is queued or running, `plan push` and `plan compile` report
 `server_rejected` with First Draft's `409 compilation_active` problem in `response`, because the Plan cannot be
