@@ -214,7 +214,7 @@ export async function readPlanStatus({
     }
 
     const migrationAvailable =
-      response.headers.get("X-First-Draft-Plan-Migration") === "available";
+      response.headers.get("FirstDraft-Plan-Migration") === "available";
     if (response.status !== 200) {
       if (response.ok) {
         throw new FirstDraftProtocolError(

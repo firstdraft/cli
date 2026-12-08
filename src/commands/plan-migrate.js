@@ -9,6 +9,10 @@ import {
   problemProjection,
   responseMediaType,
 } from "../api-response.js";
+import {
+  FOUNDATION_PLAN_FORMAT,
+  RAILS_TARGET_PROFILE,
+} from "../compilation-artifact.js";
 import { isFileSystemError, writePrivateJson } from "../file-system.js";
 import {
   PlanRecoveryError,
@@ -57,7 +61,7 @@ export async function migratePlan(options) {
     const result = await requestMigration(options);
     if (result.status === "current") return { ...result, local_base };
     const file = previewPath(stateDirectory, result.preview_sha256, true);
-    saveReceipt(file, { api_url: apiUrl, preview: result });
+    saveReceipt(file, { api_url: apiUrl, preview: result, local_base });
     return { ...result, local_base, receipt: file };
   }
   checkPendingPublication(stateDirectory);
@@ -95,6 +99,7 @@ export async function migratePlan(options) {
   )
     throw new PlanRecoveryError(
       "The migration response does not match the saved preview. Retry the same --apply digest to verify its outcome.",
+      200,
     );
   return {
     status: body.status,
@@ -189,12 +194,15 @@ function projectPreview(body, projectId) {
       : isPlanDigest(body.converted_screen_request_sha256)) ||
     !Number.isSafeInteger(body.previous_graph_version) ||
     body.previous_graph_version < 1 ||
+    body.format !== FOUNDATION_PLAN_FORMAT ||
+    body.profile !== RAILS_TARGET_PROFILE ||
     ![
-      body.previous_format,
-      body.previous_profile,
-      body.format,
-      body.profile,
-    ].every((s) => typeof s === "string" && s.length > 0 && s.length < 256) ||
+      "firstdraft.foundation-plan.sketch/0.23",
+      "firstdraft.foundation-plan.sketch/0.24",
+    ].includes(body.previous_format) ||
+    typeof body.previous_profile !== "string" ||
+    !body.previous_profile ||
+    body.previous_profile.length > 255 ||
     !Array.isArray(body.removed_prose_keys) ||
     !body.removed_prose_keys.every(
       (/** @type {unknown} */ s) =>
@@ -246,7 +254,7 @@ function previewPath(directory, sha, create = false) {
   return path.join(archive, sha + ".json");
 }
 
-/** @param {string} file @param {{api_url:string,preview:NonNullable<ReturnType<typeof projectPreview>>}} receipt */
+/** @param {string} file @param {{api_url:string,preview:NonNullable<ReturnType<typeof projectPreview>>,local_base:ReturnType<typeof readSourceBases>}} receipt */
 function saveReceipt(file, receipt) {
   const { preview } = receipt;
   try {

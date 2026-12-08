@@ -39,7 +39,7 @@ import {
   loadSources,
   ScreenError,
 } from "../screen-sources.js";
-import { supersedePlanBase } from "../plan-migration-state.js";
+import { acknowledgePlanBase } from "../plan-migration-state.js";
 import { publicationTheme } from "../review-theme.js";
 export { ScreenError };
 const privateWrite = { flag: "wx", mode: 0o600, flush: true };
@@ -302,7 +302,13 @@ async function publishCurrentScreens({
     (knownHead === request.expected_plan_sha256 ||
       latest.foundation_plan_etag === pending.local_etag)
   ) {
-    supersedePlanBase(dir, origin, state.project_id);
+    acknowledgePlanBase(
+      dir,
+      origin,
+      state.project_id,
+      latest.foundation_plan_etag,
+      etag,
+    );
     save(path.join(dir, "state.json"), {
       ...latest,
       foundation_plan_etag: etag,

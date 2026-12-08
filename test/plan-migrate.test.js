@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,6 +13,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { run } from "../src/cli.js";
+import {
+  pushPlan,
+  PlanPushStateWriteError,
+} from "../src/commands/plan-push.js";
 import { digest } from "../src/screen-sources.js";
 
 const origin = "https://firstdraft.example";
@@ -120,6 +125,8 @@ test("two sessions replay the same pinned preview after an unconfirmed apply, pr
   }
   const receiptPath = path.join(first.dir, "plan-migrations", token + ".json");
   const receipt = readFileSync(receiptPath, "utf8");
+  assert.equal(JSON.parse(receipt).local_base.plan_etag, tag(published));
+  assert.equal(JSON.parse(receipt).local_base.review_id, oldReview);
   const replay = ["migrate", "--apply", token];
   let committed = false;
   /** @type {typeof fetch} */
@@ -266,6 +273,69 @@ test("recording a reconciled base verifies current sources and independently sup
     readFileSync(path.join(f.dir, "sketch-review.json"), "utf8"),
     f.receipt,
   );
+});
+
+test("the accepted Plan base survives failure while replacing the publication state", async (t) => {
+  const f = folder(t);
+  const result = await f.invoke(
+    ["migrate", "--record-base", tag(converted), "--review", newReview],
+    async () => Response.json(current),
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const bytes = "new edit";
+  const sha = digest(bytes);
+  writeFileSync(path.join(f.dir, "foundation-plan.json"), bytes);
+  await assert.rejects(
+    pushPlan({
+      cwd: f.cwd,
+      ifMatch: tag(converted),
+      fileSystem: {
+        lstatSync,
+        readFileSync,
+        writeFileSync,
+        renameSync: () => {
+          throw Object.assign(
+            new Error("simulated interrupted state replacement"),
+            { code: "EACCES" },
+          );
+        },
+      },
+      fetchFunction: async () =>
+        Response.json(
+          {
+            project: { id: project, graph_version: 5 },
+            foundation_plan: { format: preview.format, source_sha256: sha },
+            diagnostics: [],
+          },
+          { headers: { ETag: tag(sha) } },
+        ),
+    }),
+    PlanPushStateWriteError,
+  );
+  assert.equal(
+    readFileSync(path.join(f.dir, "state.json"), "utf8"),
+    JSON.stringify(f.state),
+  );
+  const next = await f.invoke(["migrate"], async () =>
+    Response.json({ ...current, head_sha256: sha, head_etag: tag(sha) }),
+  );
+  assert.equal(next.body.local_base.plan_etag, tag(sha));
+  assert.equal(next.body.local_base.review_id, newReview);
+});
+
+test("a preview outside this CLI's migration formats never prepares an apply", async (t) => {
+  const f = folder(t);
+  for (const wrong of [
+    { format: "firstdraft.foundation-plan/9" },
+    { profile: "other/1" },
+    { previous_format: "unrecognized" },
+  ]) {
+    const result = await f.invoke(["migrate"], async () =>
+      Response.json({ ...preview, ...wrong }),
+    );
+    assert.equal(result.status, 1);
+    assert(!readdirSync(f.dir).includes("plan-migrations"));
+  }
 });
 
 test("missing, foreign or conflicting receipts and pending publications cannot authorize apply", async (t) => {

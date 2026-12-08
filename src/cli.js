@@ -3387,6 +3387,27 @@ function writePlanRecoveryError(stderr, error, kind, apply) {
     error instanceof PlanPushNetworkError ||
     isFileSystemError(error)
   ) {
+    let nextStep;
+    if (
+      apply &&
+      error instanceof PlanRecoveryError &&
+      error.response?.code === "plan_migration_stale"
+    ) {
+      nextStep =
+        "Run firstdraft plan migrate to inspect the current Head and review. If already current, fetch the saved converted_sha256 and current sources into scratch, then reconcile. If still on the old profile, inspect the new preview before applying.";
+    } else if (
+      apply &&
+      (error instanceof PlanPushNetworkError ||
+        error instanceof PlanPushProtocolError ||
+        (error instanceof PlanRecoveryError &&
+          error.status &&
+          (error.status === 200 ||
+            error.status === 408 ||
+            error.status >= 500)))
+    ) {
+      nextStep =
+        "Retry the same --apply digest in the original folder to confirm its outcome.";
+    }
     writeJson(stderr, {
       error: kind,
       detail: isFileSystemError(error)
@@ -3398,16 +3419,8 @@ function writePlanRecoveryError(stderr, error, kind, apply) {
       ...(error instanceof PlanRecoveryError && error.response
         ? { response: error.response }
         : {}),
-      ...(apply
-        ? {
-            preview_sha256: apply,
-            next_step:
-              error instanceof PlanRecoveryError &&
-              error.response?.code === "plan_migration_stale"
-                ? "Run firstdraft plan migrate to inspect the current Head and review. Fetch the saved converted_sha256 and current sources into scratch, then reconcile. If still on the old profile, inspect the new preview before applying."
-                : "For an unconfirmed apply, retry the same --apply digest in the original folder. The saved preview remains available.",
-          }
-        : {}),
+      ...(apply ? { preview_sha256: apply } : {}),
+      ...(nextStep ? { next_step: nextStep } : {}),
     });
     return 1;
   }

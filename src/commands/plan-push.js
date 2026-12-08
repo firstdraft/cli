@@ -13,7 +13,7 @@ import {
   serviceEndpoint,
 } from "../api-response.js";
 import {
-  supersedePlanBase,
+  acknowledgePlanBase,
   PlanRecoveryError,
 } from "../plan-migration-state.js";
 import { isFileSystemError } from "../file-system.js";
@@ -278,7 +278,13 @@ function saveState({
       mode: 0o600,
       flush: true,
     });
-    supersedePlanBase(path.dirname(statePath), apiUrl, state.project_id);
+    acknowledgePlanBase(
+      path.dirname(statePath),
+      apiUrl,
+      state.project_id,
+      state.foundation_plan_etag,
+      etag,
+    );
     fileSystem.renameSync(temporaryPath, statePath);
   } catch (error) {
     if (!(

@@ -116,7 +116,7 @@ test("plan status validates arguments before local or network access", async () 
 test("status offers migration only when the service marks this Project eligible", async (context) => {
   const body = analysisBody("valid");
   const response = jsonResponse(body);
-  response.headers.set("X-First-Draft-Plan-Migration", "available");
+  response.headers.set("FirstDraft-Plan-Migration", "available");
   const result = await invoke(["plan", "status"], {
     cwd: remoteDirectory(context),
     fetchFunction: async () => response,
@@ -141,7 +141,7 @@ test("an eligible Project without a current Analysis still directs the owner to 
       status: 404,
       headers: {
         "Content-Type": "application/problem+json",
-        "X-First-Draft-Plan-Migration": "available",
+        "FirstDraft-Plan-Migration": "available",
       },
     },
   );

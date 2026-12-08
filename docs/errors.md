@@ -14,8 +14,8 @@ standard output may hold that preview when they fail. `start`, `login --no-wait`
 sentences for the agent on standard output, which holds them when the command fails. Branch on the stable `error`
 value rather than the human-readable `detail`.
 
-Handled output never includes command arguments, local Plan bytes, raw artifact bytes, raw filesystem or network
-errors, or unvalidated response bodies. `local_state_not_saved` is the sole exception to private-state redaction:
+Handled errors omit local Plan bytes, raw artifact bytes, raw filesystem or network errors, and unvalidated
+response bodies. A failed migration apply can include its validated preview digest so the same request can be replayed. `local_state_not_saved` is the sole exception to private-state redaction:
 its `recovery_state` is required to repair the accepted ETag locally. Root-level and command-group usage failures
 remain human-readable text on standard error with exit 2. Unexpected programming defects remain loud.
 
@@ -36,10 +36,12 @@ quota, invalid review or Plan diagnostics after the revision check clears a refu
 changed, a successful replay returns the recovered revision ID and a `next_step` to publish the current draft.
 
 If replay keeps timing out or returning a server error, keep the planning folder and its pending request intact.
-Reopen the Project URL to inspect the hosted board and continue the walkthrough using local HTML. To continue
-publishing before the original submission can be resolved, start a separate Project with `project start` in a new
-folder. Copy only the working Plan and `screens/` there. Publish, share the new Project URL and obtain approval
-for its new revision. The original Project and pending request remain available for recovery.
+Reopen the Project URL to inspect the hosted board and continue the walkthrough using local HTML. If the
+owner chooses a separate Project before the original submission is resolved, first recover the latest available
+hosted Plan and Screen sources and [reconcile them with the working files](commands.md#preserve-and-reconcile-local-edits).
+Ask the owner about irrecoverable sources or uncertain differences. Start a separate Project with `project start`
+in a fresh folder. Bring over the reconciled Plan and Screens, publish, share the new Project URL and obtain
+approval for its new revision. Keep the original Project, working folder and pending request available for recovery.
 
 Hosted Plan pushes, subsequent Plan-only pushes, screen publications and root adoption reserve the planning folder while they run. Wait for the
 active command to finish and retry. After a killed hosted writer, check the PID in
@@ -201,7 +203,8 @@ come from an older origin without the route. These routes require API 0.11.2.
   recover from the current Head and its own verified bases.
 - `plan_migration_refused` includes the service's specific reason. Preserve the original Project, receipts and draft.
   If the owner chooses a new Project, first reconcile the recoverable Plan and Screen files with local edits in
-  scratch and resolve any missing sources. Use the reconciled files in a separate planning folder.
+  scratch. Use `plan setup` without `--revision` to look up the latest hosted Screen review ID in `review.id`.
+  Fetch that review separately from the current Head and resolve any missing sources. Use the reconciled files in a separate planning folder.
 
 ## Ambiguous mutations
 
@@ -290,15 +293,18 @@ credential, but it must continue from the retained ID rather than starting anoth
 ## Stuck Compilation recovery
 
 A `422 unsupported_plan_format` in `compilation_start_rejected` names the required Plan format in
-`response.detail`. When an operator has migrated the Project in place, reconcile the current Head and
-working files in its original folder using the [Plan push](commands.md#push-a-foundation-plan) or
-[Screen review recovery](#screen-review-recovery) instructions. When a retired Project cannot be migrated,
-start a new Project in a fresh folder. For hosted Screens, run `firstdraft project start` there first.
-Run `firstdraft plan init --name <name>` and copy your authored Plan content into the new Plan, keeping its
-new format and target. For Screens, bring over the files under `screens/`, use `data-screen-key` and
-`data-screen-label` for element selection, and run `firstdraft screens publish`.
-For a Plan-only Project, run `firstdraft plan push`. Check the new analysis and obtain approval before compiling.
-For Screens, use the new revision ID. The original published review still opens.
+`response.detail`. To continue editing a retired Plan, run `firstdraft plan migrate` as the signed-in owner in
+the original planning folder. For an eligible Project, inspect the preview, resolve any dropped explicit reading
+settings with the owner and apply its saved digest. If this Project is already current, use the returned Head and
+latest review. In either case, [reconcile the working Plan and Screen sources with their published versions](commands.md#preserve-and-reconcile-local-edits).
+
+If conversion is refused and the owner chooses a new Project, complete the same reconciliation in scratch first.
+Resolve missing sources and overlapping edits with the owner. For hosted Screens, run `firstdraft project start`
+in a fresh folder first. Run `firstdraft plan init --name <name>` and bring the reconciled Plan content into its
+new format and target. Bring the reconciled board and files into `screens/`, use `data-screen-key` and
+`data-screen-label` for element selection, and run `firstdraft screens publish`. For a Plan-only Project,
+run `firstdraft plan push`. Check valid Analysis for that publication and obtain approval before compiling.
+Use the new revision ID for Screens. The original Project and its published reviews remain available.
 
 If `compilation download` encounters an artifact in an earlier Plan format, it reports `invalid_artifact`.
 `compilation status` can still show the retained result. To generate a current artifact from a retired Project,

@@ -1,7 +1,12 @@
 import { lstatSync } from "node:fs";
 import path from "node:path";
 import { writePrivateJson } from "./file-system.js";
-import { isUuidV7, readPlanState, readLocalFile } from "./plan-state.js";
+import {
+  isStrongEtag,
+  isUuidV7,
+  readPlanState,
+  readLocalFile,
+} from "./plan-state.js";
 import { readReviewFile } from "./screen-sources.js";
 
 export class PlanRecoveryError extends Error {
@@ -49,7 +54,7 @@ function markerFor(directory, apiUrl, projectId) {
   if (
     marker?.api_url !== apiUrl ||
     marker.project_id !== projectId ||
-    !(marker.plan_etag === null || etagDigest(marker.plan_etag)) ||
+    !(marker.plan_etag === null || isStrongEtag(marker.plan_etag)) ||
     !nullableReview(marker.review_id) ||
     !nullableReview(marker.published_review_id) ||
     typeof marker.published_plan_etag !== "string"
@@ -125,13 +130,23 @@ export function recordSourceBases(
   });
 }
 
-/** A successful push supersedes even a reconciliation whose previously published digest recurs.
- * @param {string} directory @param {string} apiUrl @param {string} projectId */
-export function supersedePlanBase(directory, apiUrl, projectId) {
+/** Record acceptance before replacing state.json. If that replacement fails,
+ * the old publication witness still selects the acknowledged new Plan.
+ * @param {string} directory @param {string} apiUrl @param {string} projectId
+ * @param {string|undefined} previousEtag @param {string} acceptedEtag */
+export function acknowledgePlanBase(
+  directory,
+  apiUrl,
+  projectId,
+  previousEtag,
+  acceptedEtag,
+) {
   const marker = markerFor(directory, apiUrl, projectId);
-  if (marker?.plan_etag)
+  if (marker && previousEtag) {
     writePrivateJson(path.join(directory, "reconciled-base.json"), {
       ...marker,
-      plan_etag: null,
+      plan_etag: acceptedEtag,
+      published_plan_etag: previousEtag,
     });
+  }
 }

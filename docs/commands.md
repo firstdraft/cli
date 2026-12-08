@@ -505,10 +505,11 @@ complete `etag` including quotes, and the absolute `output` path. Existing files
 protected. A missing historical base may be recoverable from Git if its exact bytes hash to the saved digest.
 
 On an eligible Rails Project, `plan status` includes `migration.next_step` when the service returns
-`X-First-Draft-Plan-Migration: available`. `plan migrate` previews the conversion of the published Plan and its
+`FirstDraft-Plan-Migration: available`. `plan migrate` previews the conversion of the published Plan and its
 matching HTML Screen review. Inspect the old and new formats, profiles, digests and `removed_prose_keys`.
 Discuss any explicit reading setting being removed with the owner before applying. The command saves each preview
-privately at `.firstdraft/plan-migrations/<preview_sha256>.json`, bound to the Project and origin. A second
+privately at `.firstdraft/plan-migrations/<preview_sha256>.json`, bound to the Project and origin, alongside
+the Plan and Screen bases this folder held on its first preview of that digest. A second
 preview keeps earlier receipts. `--apply` sends the nominated preview's prior Head, review ID and digest. Its
 result names the new Version, complete Head ETag, review and Analysis. Replay the same digest after an
 interrupted apply. A Project already on the new profile returns `status: current` on the read, with
@@ -553,9 +554,10 @@ The command sends the exact bytes in `.firstdraft/foundation-plan.json`. In a Pl
 Project. After `project start`, a push requires the reserved Project to exist. By default, later pushes replay the complete ETag
 saved in `.firstdraft/state.json` so a stale writer cannot replace a newer Plan. Successful responses and server diagnostics are printed as JSON for an agent to inspect.
 
-After another writer or an operator migration advances a previously pushed Project, open its current
-**Download JSON** and reconcile that Plan with your working file. The signed-in Head download is
-`/projects/<project-id>/foundation-plan?download=1`. A URL with a `review` query identifies a historical Plan.
+After another writer or a migration advances a previously pushed Project, run `plan fetch --base` and
+`plan fetch` with separate output files to [reconcile the hosted changes with your working Plan](#preserve-and-reconcile-local-edits).
+The signed-in **Download JSON** action also serves the current Head at `/projects/<project-id>/foundation-plan?download=1`.
+A URL with a `review` query identifies a historical Plan.
 To push once against the version you inspected,
 pass its complete, strong HTTP ETag, including both double quotes, as one shell argument:
 
