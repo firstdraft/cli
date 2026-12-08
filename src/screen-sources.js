@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { isUuidV7 } from "./plan-state.js";
+import { isUuidV7, readLocalFile } from "./plan-state.js";
 
 export class ScreenError extends Error {
   /** @param {string} message @param {number} [status] @param {unknown} [response] */
@@ -182,4 +182,19 @@ export function sourceManifest({ board, files }, plan) {
     ),
     files: entries,
   };
+}
+
+/** @param {string} file */
+export function readReviewFile(file) {
+  if (!lstatSync(file, { throwIfNoEntry: false })) return null;
+  /** @type {{id:string,plan_sha256:string,files:Record<string,string>}} */
+  const receipt = JSON.parse(readLocalFile(file, 1024 * 1024).toString());
+  if (
+    !receipt ||
+    !isUuidV7(receipt.id) ||
+    !receipt.files ||
+    !/^[a-f0-9]{64}$/.test(receipt.plan_sha256)
+  )
+    throw new ScreenError("Invalid local screen review receipt.");
+  return receipt;
 }

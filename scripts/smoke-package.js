@@ -248,6 +248,20 @@ try {
       "Could not read the local First Draft Plan or state. No network request was made. Preserve the local files for manual recovery.",
   });
 
+  for (const group of ["fetch", "migrate"]) {
+    const invalid = spawnPackedCli(
+      ["plan", group, "--unrecognized"],
+      installationDirectory,
+    );
+    assertHandledFailure(invalid, 2, {
+      error: "invalid_arguments",
+      detail:
+        "Invalid arguments. Run 'firstdraft plan " +
+        group +
+        " --help' for usage.",
+    });
+  }
+
   const invalidStatus = spawnPackedCli(
     ["plan", "status", "--canary-secret-option"],
     installationDirectory,

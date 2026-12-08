@@ -21,6 +21,8 @@ const REMOTE_COMMANDS = [
   ["project", "start"],
   ["screens", "publish"],
   ["screens", "fetch", "--review", PROJECT_ID, "--output", "review-copy"],
+  ["plan", "fetch", "--output", "plan-copy.json"],
+  ["plan", "migrate"],
   ["plan", "push"],
   ["plan", "status"],
   ["plan", "setup"],

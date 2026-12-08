@@ -1,3 +1,10 @@
+import { migratePlan } from "./commands/plan-migrate.js";
+import { fetchPlanSource } from "./commands/plan-fetch.js";
+import {
+  PlanRecoveryError,
+  isPlanDigest,
+  etagDigest,
+} from "./plan-migration-state.js";
 import { fetchScreens } from "./commands/screens-fetch.js";
 import { parseArgs } from "node:util";
 
@@ -410,6 +417,8 @@ Usage:
 
 Commands:
   init     Create a local empty Foundation Plan
+  fetch    Save exact hosted Plan bytes to a new file
+  migrate  Preview or apply a hosted Plan migration
   push     Send the local Foundation Plan to First Draft
   status   Read the current whole-graph analysis status
   setup    Read the setup steps for a reviewed Foundation Plan
@@ -1399,6 +1408,25 @@ async function runPlan({
       createRequestSignal,
       planStatusSleep,
       planStatusNow,
+      apiUrl,
+      apiToken,
+      stagingApiToken,
+      staging,
+      credentials,
+      service,
+    });
+  }
+
+  if (argv[0] === "fetch" || argv[0] === "migrate") {
+    const command = argv[0] === "fetch" ? runPlanFetch : runPlanMigrate;
+    return command({
+      argv: argv.slice(1),
+      stdout,
+      stderr,
+      cwd,
+      getCwd,
+      fetchFunction,
+      createRequestSignal,
       apiUrl,
       apiToken,
       stagingApiToken,
@@ -3199,6 +3227,228 @@ async function runPlanPush({
 }
 
 /** @param {ServiceCommandOptions} options */
+async function runPlanMigrate(options) {
+  const { argv, stdout, stderr, service } = options;
+  const parsed = parseArguments(() =>
+    parseArgs({
+      args: [...argv],
+      options: {
+        apply: { type: "string" },
+        "record-base": { type: "string" },
+        review: { type: "string" },
+        staging: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+      },
+      allowPositionals: false,
+      strict: true,
+      tokens: true,
+    }),
+  );
+  const apply = parsed?.values.apply,
+    recordBase = parsed?.values["record-base"],
+    review = parsed?.values.review;
+  if (
+    !parsed ||
+    repeatedValueOption(parsed.tokens) ||
+    (apply !== undefined &&
+      (!isPlanDigest(apply) || recordBase !== undefined)) ||
+    (recordBase !== undefined && !etagDigest(recordBase)) ||
+    (recordBase === undefined) !== (review === undefined) ||
+    (review !== undefined && review !== "none" && !isUuidV7(review))
+  ) {
+    writeInvalidArguments(
+      stderr,
+      "Invalid arguments. Run 'firstdraft plan migrate --help' for usage.",
+    );
+    return 2;
+  }
+  if (parsed.values.help) {
+    stdout.write(
+      "Usage: firstdraft plan migrate [--apply <preview-digest> | --record-base <complete-etag> --review <review-id|none>] [--staging]\nPreview the published Plan's migration. Replay the saved digest to apply. After reconciling local files, record the exact current base.\n",
+    );
+    return 0;
+  }
+  try {
+    const project = authenticatePinnedProject(
+      {
+        ...options,
+        staging: options.staging || parsed.values.staging,
+      },
+      { allowReserved: true },
+    );
+    if (!project || !project.stateDirectory) {
+      writeAuthenticationRequired(stderr);
+      return 1;
+    }
+    const result = await service.settle(
+      migratePlan({
+        ...project,
+        stateDirectory: project.stateDirectory,
+        apply,
+        recordBase,
+        review,
+        throwIfStopped: service.throwIfStopped,
+      }),
+    );
+    writeJson(stdout, result);
+    return 0;
+  } catch (error) {
+    return writePlanRecoveryError(
+      stderr,
+      error,
+      "plan_migration_failed",
+      apply,
+    );
+  }
+}
+
+/** @param {ServiceCommandOptions} options */
+async function runPlanFetch(options) {
+  const { argv, stdout, stderr, service } = options;
+  const parsed = parseArguments(() =>
+    parseArgs({
+      args: [...argv],
+      options: {
+        output: { type: "string" },
+        sha256: { type: "string" },
+        base: { type: "boolean" },
+        staging: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+      },
+      allowPositionals: false,
+      strict: true,
+      tokens: true,
+    }),
+  );
+  if (
+    !parsed ||
+    repeatedValueOption(parsed.tokens) ||
+    (!parsed.values.help && !parsed.values.output) ||
+    (parsed.values.sha256 !== undefined &&
+      (!isPlanDigest(parsed.values.sha256) || parsed.values.base))
+  ) {
+    writeInvalidArguments(
+      stderr,
+      "Invalid arguments. Run 'firstdraft plan fetch --help' for usage.",
+    );
+    return 2;
+  }
+  if (parsed.values.help) {
+    stdout.write(
+      "Usage: firstdraft plan fetch --output <new-file> [--sha256 <digest> | --base] [--staging]\nFetch the hosted Head, an exact historical Plan, or the folder's Plan base.\n",
+    );
+    return 0;
+  }
+  try {
+    const project = authenticatePinnedProject(
+      {
+        ...options,
+        staging: options.staging || parsed.values.staging,
+      },
+      { allowReserved: true },
+    );
+    if (!project || !project.stateDirectory) {
+      writeAuthenticationRequired(stderr);
+      return 1;
+    }
+    const result = await service.settle(
+      fetchPlanSource({
+        ...project,
+        stateDirectory: project.stateDirectory,
+        output: /** @type {string} */ (parsed.values.output),
+        sha256: parsed.values.sha256,
+        base: parsed.values.base,
+        throwIfStopped: service.throwIfStopped,
+      }),
+    );
+    writeJson(stdout, result);
+    return 0;
+  } catch (error) {
+    return writePlanRecoveryError(stderr, error, "plan_fetch_failed");
+  }
+}
+
+/** @param {Writer} stderr @param {unknown} error @param {string} kind @param {string} [apply] */
+function writePlanRecoveryError(stderr, error, kind, apply) {
+  if (error instanceof PlanStateNotPushedError) {
+    writeJson(stderr, {
+      error: "project_not_pushed",
+      detail:
+        "Reopen the existing Project’s planning folder with its saved origin and Project ID. No request was made.",
+    });
+    return 1;
+  }
+  if (error instanceof PlanPushLocalError) {
+    writeJson(stderr, {
+      error: "local_input_unreadable",
+      detail: error.message,
+    });
+    return 1;
+  }
+  const status = writeAccountCommandError(stderr, error);
+  if (status !== null) return status;
+  if (
+    error instanceof PlanRecoveryError &&
+    isAuthenticationProblem(error.status, error.response)
+  ) {
+    writeAuthenticationRequired(stderr, error.status, error.response);
+    return 1;
+  }
+  if (error instanceof SyntaxError || error instanceof ScreenError) {
+    writeJson(stderr, {
+      error: kind,
+      detail:
+        "The saved Screen review receipt is invalid. Restore it from the planning folder.",
+    });
+    return 1;
+  }
+  if (
+    error instanceof PlanRecoveryError ||
+    error instanceof PlanPushProtocolError ||
+    error instanceof PlanPushNetworkError ||
+    isFileSystemError(error)
+  ) {
+    let nextStep;
+    if (
+      apply &&
+      error instanceof PlanRecoveryError &&
+      error.response?.code === "plan_migration_stale"
+    ) {
+      nextStep =
+        "Run firstdraft plan migrate to inspect the current Head and review. If already current, fetch the saved converted_sha256 and current sources into scratch, then reconcile. If still on the old profile, inspect the new preview before applying.";
+    } else if (
+      apply &&
+      (error instanceof PlanPushNetworkError ||
+        error instanceof PlanPushProtocolError ||
+        (error instanceof PlanRecoveryError &&
+          error.status &&
+          (error.status === 200 ||
+            error.status === 408 ||
+            error.status >= 500)))
+    ) {
+      nextStep =
+        "Retry the same --apply digest in the original folder to confirm its outcome.";
+    }
+    writeJson(stderr, {
+      error: kind,
+      detail: isFileSystemError(error)
+        ? "Could not read or save the local file. Check the planning folder and choose a new output path."
+        : error.message,
+      ...(!isFileSystemError(error) && error.status
+        ? { status: error.status }
+        : {}),
+      ...(error instanceof PlanRecoveryError && error.response
+        ? { response: error.response }
+        : {}),
+      ...(apply ? { preview_sha256: apply } : {}),
+      ...(nextStep ? { next_step: nextStep } : {}),
+    });
+    return 1;
+  }
+  throw error;
+}
+
+/** @param {ServiceCommandOptions} options */
 async function runPlanSetup(options) {
   const { argv, stdout, stderr, service } = options;
   const parsed = parseArguments(() =>
@@ -3437,6 +3687,15 @@ async function runPlanStatus({
     throw error;
   }
 
+  const migration = result.migrationAvailable
+    ? {
+        migration: {
+          status: "available",
+          next_step:
+            "Run firstdraft plan migrate in the original planning folder to preview the published Plan’s migration before editing.",
+        },
+      }
+    : {};
   if ("responseKind" in result) {
     if (result.responseKind === null) {
       writeJson(stderr, {
@@ -3454,6 +3713,7 @@ async function runPlanStatus({
     }
     writeJson(stderr, {
       error: "server_rejected",
+      ...migration,
       detail: PLAN_STATUS_SERVER_REJECTED_DETAIL,
       status: result.status,
       ...(response ? { response } : {}),
@@ -3461,7 +3721,7 @@ async function runPlanStatus({
     return 1;
   }
 
-  writeJson(stdout, result.body);
+  writeJson(stdout, { ...result.body, ...migration });
   return 0;
 }
 
@@ -4795,7 +5055,7 @@ function recordedCompilation(stateDirectory) {
  * the origin `login` would select.
  *
  * @param {ServiceCommandOptions} options
- * @param {{fromApplication?: boolean}} [lookup]
+ * @param {{fromApplication?: boolean, allowReserved?: boolean}} [lookup]
  */
 function authenticatePinnedProject(
   {
@@ -4809,7 +5069,7 @@ function authenticatePinnedProject(
     staging,
     service,
   },
-  { fromApplication = false } = {},
+  { fromApplication = false, allowReserved = false } = {},
 ) {
   const authentication = authenticateApiCommand({
     fetchFunction: service.fetch(fetchFunction),
@@ -4827,7 +5087,10 @@ function authenticatePinnedProject(
         cwd: directory,
         selectOrigin: () => resolveLoginOrigin({ apiUrl, staging }),
       })
-    : { ...readPinnedProject({ cwd: directory }), fromApplication: false };
+    : {
+        ...readPinnedProject({ cwd: directory, allowReserved }),
+        fromApplication: false,
+      };
   if (staging && project.apiUrl !== STAGING_API_URL) {
     throw new PlanPushConfigurationError(
       "The requested API environment does not match the Project origin. No request was made.",
@@ -5398,6 +5661,7 @@ async function runScreenCommand({
     }
     if (
       error instanceof ScreenError ||
+      error instanceof PlanRecoveryError ||
       error instanceof PlanPushLocalError ||
       error instanceof PlanPushNetworkError ||
       error instanceof PlanPushProtocolError ||
