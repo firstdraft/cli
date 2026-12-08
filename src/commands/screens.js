@@ -9,9 +9,8 @@ import {
   unlinkSync,
   mkdtempSync,
   rmSync,
-  linkSync,
 } from "node:fs";
-import { isFileSystemError } from "../file-system.js";
+import { isFileSystemError, writePrivateJson as save } from "../file-system.js";
 import path from "node:path";
 import {
   SERVICE_ROUTES,
@@ -35,24 +34,15 @@ import {
 import { resolveApiUrl } from "./plan-push.js";
 import {
   digest,
+  readReviewFile,
   sourceManifest,
   loadSources,
   ScreenError,
 } from "../screen-sources.js";
+import { supersedePlanBase } from "../plan-migration-state.js";
 import { publicationTheme } from "../review-theme.js";
 export { ScreenError };
 const privateWrite = { flag: "wx", mode: 0o600, flush: true };
-/** @param {string} file @param {unknown} data @param {boolean} [exclusive] */
-function save(file, data, exclusive = false) {
-  const temp = file + "." + generateUuidV7() + ".tmp";
-  writeFileSync(temp, JSON.stringify(data) + "\n", privateWrite);
-  try {
-    if (exclusive) linkSync(temp, file);
-    else renameSync(temp, file);
-  } finally {
-    if (existsSync(temp)) unlinkSync(temp);
-  }
-}
 /** @typedef {{cwd:string,apiUrl?:string,fetchFunction:typeof globalThis.fetch,hasTokenFor?:(origin:string)=>boolean}} Options */
 /** @param {Options} options */
 export async function startProject({
@@ -122,20 +112,6 @@ function readReview(cwd, revision) {
   return readReviewFile(file);
 }
 
-/** @param {string} file */
-function readReviewFile(file) {
-  if (!existsSync(file)) return null;
-  /** @type {{id:string,plan_sha256:string,files:Record<string,string>}} */
-  const receipt = JSON.parse(readLocalFile(file, 1024 * 1024).toString());
-  if (
-    !receipt ||
-    !isUuidV7(receipt.id) ||
-    !receipt.files ||
-    !/^[a-f0-9]{64}$/.test(receipt.plan_sha256)
-  )
-    throw new ScreenError("Invalid local screen review receipt.");
-  return receipt;
-}
 /** @typedef {Options & {throwIfStopped?:()=>void, after?:string, head?:string}} PublishOptions */
 /** @param {PublishOptions} options */
 export async function publishScreens(options) {
@@ -167,12 +143,9 @@ async function publishCurrentScreens({
   const replay = existsSync(pendingFile);
   const planFile = path.join(dir, "foundation-plan.json");
   if (!replay) {
-    const previous =
-      after === "none"
-        ? null
-        : (after ??
-          readReview(cwd)?.id ??
-          readReviewFile(path.join(dir, "sketch-review.json"))?.id);
+    const localReview =
+      readReview(cwd) ?? readReviewFile(path.join(dir, "sketch-review.json"));
+    const previous = after === "none" ? null : (after ?? localReview?.id);
     const planBytes = readLocalFile(planFile, 1024 * 1024);
     if (!isUtf8(planBytes))
       throw new ScreenError("The Foundation Plan must contain valid UTF-8.");
@@ -210,6 +183,7 @@ async function publishCurrentScreens({
       {
         id: generateUuidV7(),
         local_etag: state.foundation_plan_etag,
+        local_review_id: localReview?.id ?? null,
         ...(plan_source !== planBytes.toString("utf8")
           ? { plan_before_sha256: digest(planBytes) }
           : {}),
@@ -296,8 +270,19 @@ async function publishCurrentScreens({
     throw new ScreenError(
       "Unexpected review identity. Retry the same publication.",
     );
+  const previous = readReview(cwd);
+  const latestReview =
+    previous ?? readReviewFile(path.join(dir, "sketch-review.json"));
+  // A lost acknowledgement can be replayed after this folder acquired a later review.
+  const previousLocalId = Object.hasOwn(pending, "local_review_id")
+    ? pending.local_review_id
+    : request.previous_revision_id;
+  const newerReview =
+    latestReview &&
+    latestReview.id !== previousLocalId &&
+    latestReview.id !== pending.id;
   let localPlanChanged = false;
-  if (pending.plan_before_sha256) {
+  if (pending.plan_before_sha256 && !newerReview) {
     const temp = planFile + "." + generateUuidV7() + ".tmp";
     writeFileSync(temp, request.plan_source, privateWrite);
     try {
@@ -313,9 +298,11 @@ async function publishCurrentScreens({
   const latest = readPlanState({ cwd });
   const knownHead = latest.foundation_plan_etag?.slice(8, -1) ?? null;
   if (
-    knownHead === request.expected_plan_sha256 ||
-    latest.foundation_plan_etag === pending.local_etag
+    !newerReview &&
+    (knownHead === request.expected_plan_sha256 ||
+      latest.foundation_plan_etag === pending.local_etag)
   ) {
+    supersedePlanBase(dir, origin, state.project_id);
     save(path.join(dir, "state.json"), {
       ...latest,
       foundation_plan_etag: etag,
@@ -324,16 +311,18 @@ async function publishCurrentScreens({
   const receipt = { id: pending.id, plan_sha256: sha, files: pending.files };
   const archive = path.join(dir, "screen-reviews");
   mkdirSync(archive, { recursive: true, mode: 0o700 });
-  const previous = readReview(cwd);
   if (previous) {
     const oldFile = path.join(archive, previous.id + ".json");
     if (!existsSync(oldFile)) save(oldFile, previous);
   }
   save(path.join(archive, pending.id + ".json"), receipt);
-  save(path.join(dir, "screen-review.json"), receipt);
+  if (!newerReview) save(path.join(dir, "screen-review.json"), receipt);
   unlinkSync(pendingFile);
   let nextStep;
-  if (localPlanChanged)
+  if (newerReview)
+    nextStep =
+      "This folder already records a newer Screen publication. The replayed review is available in the archive.";
+  else if (localPlanChanged)
     nextStep =
       "The working Plan changed after publication began. Reconcile published_web_theme with application.appearance.web_theme in the current draft, then run firstdraft screens publish again.";
   else {

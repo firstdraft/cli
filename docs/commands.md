@@ -13,37 +13,39 @@ inspection, resolution, deferral, and owner questions. It requires API contract 
 
 ## Command map
 
-| Command                               | Network | Purpose                                                               |
-| ------------------------------------- | ------- | --------------------------------------------------------------------- |
-| `firstdraft start`                    | Yes     | Check versions, login, and reports before other work                  |
-| `firstdraft project start`            | Yes     | Create or reopen the owner’s Project before a Plan                    |
-| `firstdraft screens fetch`            | Yes     | Fetch a pinned review’s Plan and editable sources to a new directory  |
-| `firstdraft screens publish`          | Yes     | Read the declared screen files and publish them with the working Plan |
-| `firstdraft plan init`                | No      | Create an empty local Foundation Plan and Project identity            |
-| `firstdraft generate application-key` | No      | Preview deterministic name-to-key derivation                          |
-| `firstdraft generate uuid`            | No      | Generate one or more Foundation Plan subject identities               |
-| `firstdraft login`                    | Yes     | Approve the CLI in a browser and save a token for an origin           |
-| `firstdraft login --no-wait`          | Yes     | Start a device login for an agent and exit                            |
-| `firstdraft login --finish`           | Yes     | Finish that device login once the person approved                     |
-| `firstdraft logout`                   | Yes     | Revoke and remove the saved token for an origin                       |
-| `firstdraft plan push`                | Yes     | Conditionally submit the exact whole Plan                             |
-| `firstdraft plan status`              | Yes     | Read or wait for the current whole-graph analysis                     |
-| `firstdraft plan setup`               | Yes     | Read the reviewed Plan’s setup steps and their Project link           |
-| `firstdraft plan compile`             | Yes     | Compile the Plan or approved review into the current folder           |
-| `firstdraft compilation status`       | Yes     | Inspect a retained Compilation by ID                                  |
-| `firstdraft compilation download`     | Yes     | Verify and materialize a successful retained Compilation              |
-| `firstdraft compilation cancel`       | Yes     | Cancel a queued or running Compilation by ID                          |
-| `firstdraft account`                  | Yes     | Show whether the account sends reports                                |
-| `firstdraft report progress`          | Yes     | Print, then send, how far a generated application has come            |
-| `firstdraft report failure`           | Yes     | Print, then send, an unexpected failure in generated code             |
-| `firstdraft note unstated_request`    | Yes     | Print, then send, a request the Plan could not state                  |
-| `firstdraft note unclear_guidance`    | Yes     | Print, then send, a Skill page or diagnostic that was unclear         |
-| `firstdraft note wrong_output`        | Yes     | Print, then send, analysis or generated code that was wrong           |
-| `firstdraft maintain`                 | Yes     | List a deployed Environment's open items                              |
-| `firstdraft maintain show`            | Yes     | Read one item with its evidence                                       |
-| `firstdraft maintain resolve`         | Yes     | Resolve one item with a reason                                        |
-| `firstdraft maintain defer`           | Yes     | Set one item aside until a time                                       |
-| `firstdraft maintain ask-owner`       | Yes     | Record a question for the owner about one item                        |
+| Command                               | Network | Purpose                                                                     |
+| ------------------------------------- | ------- | --------------------------------------------------------------------------- |
+| `firstdraft start`                    | Yes     | Check versions, login, and reports before other work                        |
+| `firstdraft project start`            | Yes     | Create or reopen the owner’s Project before a Plan                          |
+| `firstdraft screens fetch`            | Yes     | Fetch a pinned review’s Plan and editable sources to a new directory        |
+| `firstdraft screens publish`          | Yes     | Read the declared screen files and publish them with the working Plan       |
+| `firstdraft plan init`                | No      | Create an empty local Foundation Plan and Project identity                  |
+| `firstdraft generate application-key` | No      | Preview deterministic name-to-key derivation                                |
+| `firstdraft generate uuid`            | No      | Generate one or more Foundation Plan subject identities                     |
+| `firstdraft login`                    | Yes     | Approve the CLI in a browser and save a token for an origin                 |
+| `firstdraft login --no-wait`          | Yes     | Start a device login for an agent and exit                                  |
+| `firstdraft login --finish`           | Yes     | Finish that device login once the person approved                           |
+| `firstdraft logout`                   | Yes     | Revoke and remove the saved token for an origin                             |
+| `firstdraft plan fetch`               | Yes     | Save the current Head, historical Plan, or folder’s Plan base to a new file |
+| `firstdraft plan migrate`             | Yes     | Preview or apply a migration, or record the reconciled sources              |
+| `firstdraft plan push`                | Yes     | Conditionally submit the exact whole Plan                                   |
+| `firstdraft plan status`              | Yes     | Read or wait for the current whole-graph analysis                           |
+| `firstdraft plan setup`               | Yes     | Read the reviewed Plan’s setup steps and their Project link                 |
+| `firstdraft plan compile`             | Yes     | Compile the Plan or approved review into the current folder                 |
+| `firstdraft compilation status`       | Yes     | Inspect a retained Compilation by ID                                        |
+| `firstdraft compilation download`     | Yes     | Verify and materialize a successful retained Compilation                    |
+| `firstdraft compilation cancel`       | Yes     | Cancel a queued or running Compilation by ID                                |
+| `firstdraft account`                  | Yes     | Show whether the account sends reports                                      |
+| `firstdraft report progress`          | Yes     | Print, then send, how far a generated application has come                  |
+| `firstdraft report failure`           | Yes     | Print, then send, an unexpected failure in generated code                   |
+| `firstdraft note unstated_request`    | Yes     | Print, then send, a request the Plan could not state                        |
+| `firstdraft note unclear_guidance`    | Yes     | Print, then send, a Skill page or diagnostic that was unclear               |
+| `firstdraft note wrong_output`        | Yes     | Print, then send, analysis or generated code that was wrong                 |
+| `firstdraft maintain`                 | Yes     | List a deployed Environment's open items                                    |
+| `firstdraft maintain show`            | Yes     | Read one item with its evidence                                             |
+| `firstdraft maintain resolve`         | Yes     | Resolve one item with a reason                                              |
+| `firstdraft maintain defer`           | Yes     | Set one item aside until a time                                             |
+| `firstdraft maintain ask-owner`       | Yes     | Record a question for the owner about one item                              |
 
 ## Hosted screens
 
@@ -313,6 +315,8 @@ Beyond the header, a command sends only what it needs:
 | `screens publish`                         | Project ID for theme selection, revision ID, previous revision and Head preconditions, exact Plan text and digest, screen names and order, declared HTML and asset files and their digests, and referenced Plan and sample IDs |
 | `plan push`, Plan-only `plan compile`     | The exact local Plan bytes and the saved Head ETag, or the ETag supplied to `plan push --if-match`                                                                                                                             |
 | `plan compile --revision`                 | The approved revision ID and Plan ETag in request headers, with Project, analysis and Compilation reads. The Plan bytes are already hosted.                                                                                    |
+| `plan fetch`                              | Project ID and, for a historical read, the requested digest                                                                                                                                                                    |
+| `plan migrate`                            | Project ID for preview or current sources. Apply adds the previously previewed Head digest, review ID and preview digest.                                                                                                      |
 | `plan setup`                              | The Project ID and, when supplied, the review ID and workshop context                                                                                                                                                          |
 | `plan status`, `compilation *`, `account` | Only the IDs in the request path                                                                                                                                                                                               |
 | `report progress`, `report failure`       | An account read; with reports on, the report printed just before                                                                                                                                                               |
@@ -480,6 +484,62 @@ owner without changing its kind. Use a new UUID for a replacement concept. Reada
 remain the document's links; the UUID preserves continuity between complete-document pushes.
 
 Use `--count <n>` to print several independently generated UUIDv7 values, one per line.
+
+## Fetch and migrate a hosted Foundation Plan
+
+Run these commands from the Project's original planning folder. They require service API 0.11.2.
+Other commands keep their accepted API 0.11.x range.
+
+```sh
+firstdraft plan fetch --output scratch/head.json
+firstdraft plan fetch --sha256 <digest> --output scratch/historical.json
+firstdraft plan fetch --base --output scratch/base.json
+firstdraft plan migrate
+firstdraft plan migrate --apply <preview-digest>
+```
+
+Create the scratch directory first. `plan fetch` reads the current Head unless you select a historical SHA-256
+or the folder's Plan base. Each lookup checks the complete returned ETag against the bytes before creating the
+new file. A historical lookup also checks the requested digest. The result contains `project_id`, `sha256`, the
+complete `etag` including quotes, and the absolute `output` path. Existing files and the planning sources are
+protected. A missing historical base may be recoverable from Git if its exact bytes hash to the saved digest.
+
+On an eligible Rails Project, `plan status` includes `migration.next_step` when the service returns
+`X-First-Draft-Plan-Migration: available`. `plan migrate` previews the conversion of the published Plan and its
+matching HTML Screen review. Inspect the old and new formats, profiles, digests and `removed_prose_keys`.
+Discuss any explicit reading setting being removed with the owner before applying. The command saves each preview
+privately at `.firstdraft/plan-migrations/<preview_sha256>.json`, bound to the Project and origin. A second
+preview keeps earlier receipts. `--apply` sends the nominated preview's prior Head, review ID and digest. Its
+result names the new Version, complete Head ETag, review and Analysis. Replay the same digest after an
+interrupted apply. A Project already on the new profile returns `status: current` on the read, with
+`head_sha256`, `head_etag`, and its latest `review_id` (null for a Project without Screens).
+
+### Preserve and reconcile local edits
+
+Preview and apply use the published sources. Both leave the dirty Plan, Screens and publication receipts in place.
+The `local_base` result contains `plan_etag` and `review_id` independently. A Plan push can have advanced the
+Plan base since the last Screen publication. Fetch each exact base, and fetch the current Head and latest review
+into separate scratch locations. For Screens, use `firstdraft screens fetch --review <id> --output <new-directory>`.
+The CLI reads the current Screen receipt or its predecessor `.firstdraft/sketch-review.json`. Recover a known
+revision from the named receipts in `.firstdraft/screen-reviews/` or `.firstdraft/sketch-reviews/` if needed.
+A null local review ID means the folder has no recorded Screen base. If it contains Screen edits, establish the
+base before merging. Compare the fetched board’s ordered declarations because its JSON is reconstructed.
+
+Carry the unpublished changes since each verified base onto the current hosted sources in scratch. Ask the
+owner about overlapping edits or an unknown base. After the reconciled files are ready in the planning folder,
+record what they are based on, supplying the latest review UUID or `none` for a Plan-only Project:
+
+```sh
+firstdraft plan migrate --record-base '"sha256:<current-head-digest>"' --review <review-id-or-none>
+```
+
+This reads the service again, checks both nominated values, and records the local bases in
+`.firstdraft/reconciled-base.json`. The publication receipts still describe the last successful publication.
+On the next session, `plan fetch --base` and `plan migrate` use the reconciled base for each source until this
+folder successfully publishes that source again. A later successful Plan push supersedes only the Plan base.
+Screens publication supersedes both. Publish when requested, using `plan push --if-match '<complete-etag>'`
+or `screens publish --after <review-id-or-none> --head <head-digest>`. A changed precondition calls for another
+fetch and reconciliation. Wait for valid Analysis of the published Version before Compile.
 
 ## Push a Foundation Plan
 
@@ -1085,33 +1145,37 @@ timeout. Each request takes its method and path from one
 `SERVICE_ROUTES` entry in `src/api-response.js`. `test/service-endpoints.test.js` fails when this table and
 `SERVICE_ROUTES` differ, or when no file in `src/` uses a declared route.
 
-| Method | Path                                                                                       | Purpose                              |
-| ------ | ------------------------------------------------------------------------------------------ | ------------------------------------ |
-| `PUT`  | `/v1/projects/{project_id}`                                                                | Start or reopen an owned Project     |
-| `GET`  | `/v1/projects/{project_id}/review-theme`                                                   | Read the selected review theme       |
-| `GET`  | `/v1/projects/{project_id}/screen-reviews/{revision_id}/source`                            | Fetch exact published review source  |
-| `PUT`  | `/v1/projects/{project_id}/screen-reviews/{revision_id}`                                   | Publish a board and working Plan     |
-| `PUT`  | `/v1/projects/{project_id}/foundation-plan`                                                | Create or replace the Head           |
-| `GET`  | `/v1/projects/{project_id}/analysis`                                                       | Read the Head's current analysis     |
-| `GET`  | `/v1/projects/{project_id}/setup`                                                          | Read the reviewed Plan's setup steps |
-| `POST` | `/v1/projects/{project_id}/compilations`                                                   | Start a Compilation of the Head      |
-| `GET`  | `/v1/projects/{project_id}/compilations/{compilation_id}`                                  | Read one retained Compilation        |
-| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/cancel`                           | Cancel that Compilation              |
-| `GET`  | `/v1/projects/{project_id}/compilations/{compilation_id}/artifact`                         | Download that Compilation's artifact |
-| `GET`  | `/v1/account`                                                                              | Read whether the account reports     |
-| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/progress-reports`                 | Send a progress report               |
-| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/failure-reports`                  | Send a failure report                |
-| `POST` | `/v1/projects/{project_id}/notes`                                                          | Send a note                          |
-| `GET`  | `/v1/projects/{project_id}/environments/{environment_name}/items`                          | List an Environment's open items     |
-| `GET`  | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}`                | Read one item with its evidence      |
-| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/resolution`     | Resolve that item                    |
-| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/deferral`       | Defer that item until a time         |
-| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/owner-question` | Record a question for its owner      |
-| `POST` | `/oauth/token`                                                                             | Exchange a login grant for a token   |
-| `POST` | `/oauth/device_authorization`                                                              | Start a device-flow login            |
-| `POST` | `/oauth/revoke`                                                                            | Revoke a saved token                 |
+| Method | Path                                                                                       | Purpose                                       |
+| ------ | ------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| `PUT`  | `/v1/projects/{project_id}`                                                                | Start or reopen an owned Project              |
+| `GET`  | `/v1/projects/{project_id}/review-theme`                                                   | Read the selected review theme                |
+| `GET`  | `/v1/projects/{project_id}/screen-reviews/{revision_id}/source`                            | Fetch exact published review source           |
+| `PUT`  | `/v1/projects/{project_id}/screen-reviews/{revision_id}`                                   | Publish a board and working Plan              |
+| `PUT`  | `/v1/projects/{project_id}/foundation-plan`                                                | Create or replace the Head                    |
+| `GET`  | `/v1/projects/{project_id}/foundation-plan/source`                                         | Read exact Head or historical Plan bytes      |
+| `GET`  | `/v1/projects/{project_id}/foundation-plan/migration`                                      | Preview migration or read the current sources |
+| `POST` | `/v1/projects/{project_id}/foundation-plan/migration`                                      | Apply or replay the saved preview             |
+| `GET`  | `/v1/projects/{project_id}/analysis`                                                       | Read the Head's current analysis              |
+| `GET`  | `/v1/projects/{project_id}/setup`                                                          | Read the reviewed Plan's setup steps          |
+| `POST` | `/v1/projects/{project_id}/compilations`                                                   | Start a Compilation of the Head               |
+| `GET`  | `/v1/projects/{project_id}/compilations/{compilation_id}`                                  | Read one retained Compilation                 |
+| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/cancel`                           | Cancel that Compilation                       |
+| `GET`  | `/v1/projects/{project_id}/compilations/{compilation_id}/artifact`                         | Download that Compilation's artifact          |
+| `GET`  | `/v1/account`                                                                              | Read whether the account reports              |
+| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/progress-reports`                 | Send a progress report                        |
+| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/failure-reports`                  | Send a failure report                         |
+| `POST` | `/v1/projects/{project_id}/notes`                                                          | Send a note                                   |
+| `GET`  | `/v1/projects/{project_id}/environments/{environment_name}/items`                          | List an Environment's open items              |
+| `GET`  | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}`                | Read one item with its evidence               |
+| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/resolution`     | Resolve that item                             |
+| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/deferral`       | Defer that item until a time                  |
+| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/owner-question` | Record a question for its owner               |
+| `POST` | `/oauth/token`                                                                             | Exchange a login grant for a token            |
+| `POST` | `/oauth/device_authorization`                                                              | Start a device-flow login                     |
+| `POST` | `/oauth/revoke`                                                                            | Revoke a saved token                          |
 
 `project start` reserves or reopens the Project. A fresh `screens publish` reads the theme selection and sends the declared screen files and working Plan together. A pending retry sends the saved publication. `screens fetch` reads one pinned review from the same Project.
+`plan fetch` reads the source, selecting a digest with `?sha256=`. `plan migrate` reads the migration endpoint and posts only with `--apply`.
 `plan push` sends the Plan `PUT`, and `plan status` reads the analysis. Plan-only `plan compile` does both, while `--revision` reads analysis for the published Plan. Compile then starts a
 Compilation, polls it, and downloads its artifact.
 `compilation status` reads one retained Compilation. `compilation download` reads it and downloads its artifact.

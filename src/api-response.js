@@ -40,6 +40,18 @@ export const SERVICE_ROUTES = {
     method: "GET",
     path: "/v1/projects/{project_id}/screen-reviews/{revision_id}/source",
   },
+  fetchPlanSource: {
+    method: "GET",
+    path: "/v1/projects/{project_id}/foundation-plan/source",
+  },
+  previewPlanMigration: {
+    method: "GET",
+    path: "/v1/projects/{project_id}/foundation-plan/migration",
+  },
+  applyPlanMigration: {
+    method: "POST",
+    path: "/v1/projects/{project_id}/foundation-plan/migration",
+  },
   pushPlan: {
     method: "PUT",
     path: "/v1/projects/{project_id}/foundation-plan",

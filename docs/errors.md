@@ -181,6 +181,28 @@ one `First Draft: ` line that names the required update ([update line and refusa
 A local failure while handling the stopping response, such as `local_state_not_saved` or `materialization_failed`,
 is reported as itself, with its recovery data, after the stop line.
 
+## Plan source and migration recovery
+
+`plan_fetch_failed` leaves the output absent or preserves the file already there. Choose a fresh filename in an
+existing scratch directory. A `plan_source_not_found` problem means the Project has no source at the requested
+digest. Recover verified local bytes or ask the owner about the base. A `project_not_found` problem can mean
+the login or Project is different. Check the original folder and login. A 404 without a service problem can
+come from an older origin without the route. These routes require API 0.11.2.
+
+`plan_migration_failed` preserves the draft and existing preview. Check `response.code` and `response.detail`:
+
+- `plan_migration_busy` means Analysis or Compile is active. Wait, then retry.
+- After a timeout, connection failure or invalid apply response, replay the identical `--apply <preview-digest>`.
+  A successful read-back returns `already_migrated`. The same receipt works from two sessions for this owner.
+- For `plan_migration_stale`, run `plan migrate`. If the profile is current, fetch the original preview's
+  `converted_sha256`, the current Head, and the latest Screen review separately. Reconcile from each local
+  source’s verified base before recording the new bases. If the service still offers a conversion, inspect
+  the new preview, including its dropped settings, before applying it. A folder without the preview receipt can
+  recover from the current Head and its own verified bases.
+- `plan_migration_refused` includes the service's specific reason. Preserve the original Project, receipts and draft.
+  If the owner chooses a new Project, first reconcile the recoverable Plan and Screen files with local edits in
+  scratch and resolve any missing sources. Use the reconciled files in a separate planning folder.
+
 ## Ambiguous mutations
 
 `plan compile` supplies `phase: "push" | "compilation"` when `request_outcome_unknown` requires
@@ -366,6 +388,8 @@ again. First Draft refuses to resolve an item that is still resolved, with `main
 | Commands                                                   | `error`                                                                                            | Exit | Meaning                                                                                                                      |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---: | ---------------------------------------------------------------------------------------------------------------------------- |
 | Hosted screens commands and reviewed source handoff        | `screen_review_failed`                                                                             |    1 | Repair the Project, publication or source handoff ([recovery](#screen-review-recovery)).                                     |
+| `plan fetch`                                               | `plan_fetch_failed`                                                                                |    1 | Read [Plan source and migration recovery](#plan-source-and-migration-recovery).                                              |
+| `plan migrate`                                             | `plan_migration_failed`                                                                            |    1 | Inspect the problem or replay an unconfirmed apply ([recovery](#plan-source-and-migration-recovery)).                        |
 | Any leaf command                                           | `invalid_arguments`                                                                                |    2 | Syntax was invalid; no request was made.                                                                                     |
 | Network commands except `logout`                           | `update_required`, `api_contract_unsupported`                                                      |    1 | First Draft needs a newer plugin or CLI, or serves another API contract ([recovery](#update-and-limit-errors)).              |
 | Network commands except `logout`                           | `rate_limited`                                                                                     |    1 | First Draft refused a request at a limit; `retry_at` says when to try again.                                                 |

@@ -12,8 +12,13 @@ import {
   sendRequest,
   serviceEndpoint,
 } from "../api-response.js";
+import {
+  supersedePlanBase,
+  PlanRecoveryError,
+} from "../plan-migration-state.js";
 import { isFileSystemError } from "../file-system.js";
 import {
+  PlanStateLocalError,
   MAX_STATE_BYTES,
   PlanStateConfigurationError,
   isStrongEtag,
@@ -273,9 +278,15 @@ function saveState({
       mode: 0o600,
       flush: true,
     });
+    supersedePlanBase(path.dirname(statePath), apiUrl, state.project_id);
     fileSystem.renameSync(temporaryPath, statePath);
   } catch (error) {
-    if (!isFileSystemError(error)) throw error;
+    if (!(
+      isFileSystemError(error) ||
+      error instanceof PlanRecoveryError ||
+      error instanceof PlanStateLocalError
+    ))
+      throw error;
 
     throw new PlanPushStateWriteError(recoveryState, { cause: error });
   }

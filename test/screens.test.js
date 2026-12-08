@@ -1097,3 +1097,83 @@ test("the first Screens publication uses the last CLI 0.12.x receipt as its revi
   assert(!existsSync(path.join(dir, "screen-review.json")));
   assert(!existsSync(path.join(dir, "screen-pending.json")));
 });
+
+test("replaying a migrated publication preserves a later local review even when the Plan digest repeats", async (t) => {
+  const cwd = directory(t),
+    dir = path.join(cwd, ".firstdraft");
+  const id = generateUuidV7();
+  initializePlan({
+    cwd,
+    projectId: id,
+    applicationKey: "ballot",
+    name: "Ballot",
+  });
+  draw(cwd);
+  const source = readFileSync(path.join(dir, "foundation-plan.json"));
+  const sha = digest(source),
+    etag = '"sha256:' + sha + '"';
+  const originalReview = generateUuidV7(),
+    migratedReview = generateUuidV7(),
+    laterReview = generateUuidV7();
+  writeFileSync(
+    path.join(dir, "state.json"),
+    JSON.stringify({
+      format: "firstdraft.cli-state/1",
+      api_url: apiUrl,
+      project_id: id,
+      foundation_plan_etag: etag,
+    }),
+  );
+  const legacy = { id: originalReview, plan_sha256: sha, files: {} };
+  writeFileSync(path.join(dir, "sketch-review.json"), JSON.stringify(legacy));
+  writeFileSync(
+    path.join(dir, "reconciled-base.json"),
+    JSON.stringify({
+      api_url: apiUrl,
+      project_id: id,
+      plan_etag: etag,
+      review_id: migratedReview,
+      published_plan_etag: etag,
+      published_review_id: originalReview,
+    }),
+  );
+  await assert.rejects(
+    publishScreens({
+      cwd,
+      apiUrl,
+      after: migratedReview,
+      head: sha,
+      fetchFunction: async () => {
+        throw new Error("lost acknowledgement");
+      },
+    }),
+  );
+  const latest = { ...legacy, id: laterReview };
+  writeFileSync(path.join(dir, "screen-review.json"), JSON.stringify(latest));
+  const stateBefore = readFileSync(path.join(dir, "state.json"));
+  const result = await publishScreens({
+    cwd,
+    apiUrl,
+    fetchFunction: async (input, init) => {
+      const request = JSON.parse(String(init?.body));
+      assert.equal(request.previous_revision_id, migratedReview);
+      return Response.json(
+        {
+          project: { id },
+          review: { id: String(input).split("/").at(-1), plan_sha256: sha },
+          foundation_plan: { source_sha256: sha },
+        },
+        { headers: { etag } },
+      );
+    },
+  });
+  assert.match(result.next_step ?? "", /newer Screen publication/);
+  assert.equal(
+    readFileSync(path.join(dir, "screen-review.json"), "utf8"),
+    JSON.stringify(latest),
+  );
+  assert.deepEqual(readFileSync(path.join(dir, "state.json")), stateBefore);
+  assert(
+    existsSync(path.join(dir, "screen-reviews", result.review.id + ".json")),
+  );
+});

@@ -9,6 +9,15 @@ carry no release status. The `v<version>` tag and npm show whether a version is 
 Entries start with the first version prepared after this file was added, and earlier versions have none. The
 repository's [tags](https://github.com/firstdraft/cli/tags) identify the source of each published version.
 
+## 0.13.2
+
+- `plan fetch --output <new-file>` saves the verified Head. Use `--sha256` for historical bytes or `--base` for
+  the folder’s Plan base.
+- `plan migrate` previews the published 0.23 or 0.24 Plan conversion in its original Project. Inspect any removed
+  reading settings before `--apply <preview-digest>`. Replay that digest after an interrupted apply. After
+  reconciling unpublished edits, `--record-base <etag> --review <review-id|none>` saves the sources the working
+  files are now based on. Both commands require API 0.11.2. Existing commands keep their 0.11.x range.
+
 ## 0.13.1
 
 - `screens fetch --review <review-id> --output <new-directory>` retrieves the exact Plan and screen files from

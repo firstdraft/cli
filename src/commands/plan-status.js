@@ -138,10 +138,12 @@ export class PlanStatusTimeoutError extends Error {
  * @typedef {object} StatusSuccess
  * @property {200} status
  * @property {AnalysisResponse} body
+ * @property {boolean} [migrationAvailable]
  */
 
 /**
  * @typedef {object} StatusRejection
+ * @property {boolean} [migrationAvailable]
  * @property {number} status
  * @property {"problem" | null} responseKind
  * @property {Record<string, unknown> | null} body
@@ -211,6 +213,8 @@ export async function readPlanStatus({
       throw error;
     }
 
+    const migrationAvailable =
+      response.headers.get("X-First-Draft-Plan-Migration") === "available";
     if (response.status !== 200) {
       if (response.ok) {
         throw new FirstDraftProtocolError(
@@ -223,6 +227,7 @@ export async function readPlanStatus({
         return {
           status: response.status,
           responseKind: "problem",
+          ...(migrationAvailable ? { migrationAvailable: true } : {}),
           body,
         };
       }
@@ -266,7 +271,11 @@ export async function readPlanStatus({
     }
 
     if (!wait || TERMINAL_STATUSES.has(current.analysis.status)) {
-      return { status: 200, body: current };
+      return {
+        status: 200,
+        body: current,
+        ...(migrationAvailable ? { migrationAvailable: true } : {}),
+      };
     }
 
     const remaining = deadline === null ? 0 : deadline - now();

@@ -1,11 +1,8 @@
 import {
-  lstatSync,
   mkdirSync,
   mkdtempSync,
-  realpathSync,
   renameSync,
   rmdirSync,
-  statSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -19,7 +16,11 @@ import {
   sendRequest,
   serviceEndpoint,
 } from "../api-response.js";
-import { isFileSystemError, isPortableComponent } from "../file-system.js";
+import {
+  isFileSystemError,
+  isPortableComponent,
+  sourceOutputTarget,
+} from "../file-system.js";
 import { readPlanState } from "../plan-state.js";
 import {
   digest,
@@ -49,7 +50,13 @@ export async function fetchScreens({
       "Run screens fetch in the original planning folder with its saved Project origin.",
     );
   const origin = resolveApiUrl(apiUrl, state.api_url);
-  const { target, parentIdentity } = outputTarget(cwd, output);
+  const { target, parentIdentity } = sourceOutputTarget(
+    cwd,
+    output,
+    new ScreenError(
+      "Choose a new output directory outside the Project's planning files.",
+    ),
+  );
   const response = await sendRequest(
     fetchFunction,
     serviceEndpoint(SERVICE_ROUTES.fetchScreenSource, origin, {
@@ -92,7 +99,13 @@ export async function fetchScreens({
       "Unexpected review identity, Plan digest or source format in the response.",
     );
   const { board, files } = reviewedBoard(body.manifest);
-  const current = outputTarget(cwd, output);
+  const current = sourceOutputTarget(
+    cwd,
+    output,
+    new ScreenError(
+      "Choose a new output directory outside the Project's planning files.",
+    ),
+  );
   if (
     current.target !== target ||
     current.parentIdentity.dev !== parentIdentity.dev ||
@@ -191,53 +204,6 @@ function reviewedBoard(manifest) {
       "HTML files must match the declared screens exactly.",
     );
   return { board, files };
-}
-
-/** @param {string} cwd @param {string} output */
-function outputTarget(cwd, output) {
-  const requested = path.resolve(cwd, output);
-  const parent = realpathSync.native(path.dirname(requested));
-  const target = path.join(parent, path.basename(requested));
-  const protectedNames = [
-    ".firstdraft",
-    ".firstdraft-root-output",
-    ".git",
-    "screens",
-    "sketches",
-  ];
-  const invalid =
-    "Choose a new output directory outside the Project's planning files.";
-  if (lstatSync(target, { throwIfNoEntry: false }))
-    throw new ScreenError(invalid);
-  const project = statSync(cwd, { bigint: true });
-  const protectedDirectories = protectedNames
-    .map((name) =>
-      statSync(path.join(cwd, name), { bigint: true, throwIfNoEntry: false }),
-    )
-    .filter((stat) => stat?.isDirectory());
-  let child = path.basename(target);
-  let ancestor = parent;
-  const parentIdentity = statSync(parent, { bigint: true });
-  let identity = parentIdentity;
-  // Firmlinks and mount aliases can give the same directory different real paths.
-  for (;;) {
-    if (
-      protectedDirectories.some(
-        (stat) =>
-          stat && stat.dev === identity.dev && stat.ino === identity.ino,
-      ) ||
-      (project.dev === identity.dev &&
-        project.ino === identity.ino &&
-        protectedNames.includes(child.toLowerCase()))
-    )
-      throw new ScreenError(invalid);
-    const next = path.dirname(ancestor);
-    if (next === ancestor) break;
-    child = path.basename(ancestor);
-    ancestor = next;
-    identity = statSync(ancestor, { bigint: true });
-  }
-  return { target, parentIdentity };
 }
 
 /** @param {string} target @param {string} plan @param {import("../screen-sources.js").Board} board @param {Map<string,Buffer>} files */
