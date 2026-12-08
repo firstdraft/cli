@@ -1177,3 +1177,77 @@ test("replaying a migrated publication preserves a later local review even when 
     existsSync(path.join(dir, "screen-reviews", result.review.id + ".json")),
   );
 });
+
+test("a 0.13.1 pending --after replay advances the folder's older receipt", async (t) => {
+  const cwd = directory(t),
+    dir = path.join(cwd, ".firstdraft");
+  const id = generateUuidV7(),
+    localId = generateUuidV7(),
+    hostedId = generateUuidV7();
+  initializePlan({
+    cwd,
+    projectId: id,
+    applicationKey: "ballot",
+    name: "Ballot",
+  });
+  draw(cwd);
+  const sha = digest(readFileSync(path.join(dir, "foundation-plan.json")));
+  const previousHead = "1".repeat(64);
+  writeFileSync(
+    path.join(dir, "state.json"),
+    JSON.stringify({
+      format: "firstdraft.cli-state/1",
+      api_url: apiUrl,
+      project_id: id,
+      foundation_plan_etag: '"sha256:' + previousHead + '"',
+    }),
+  );
+  writeFileSync(
+    path.join(dir, "screen-review.json"),
+    JSON.stringify({ id: localId, plan_sha256: previousHead, files: {} }),
+  );
+  await assert.rejects(
+    publishScreens({
+      cwd,
+      apiUrl,
+      after: hostedId,
+      head: previousHead,
+      fetchFunction: async () => {
+        throw new Error("lost response");
+      },
+    }),
+  );
+  const journal = path.join(dir, "screen-pending.json");
+  const pending = JSON.parse(readFileSync(journal, "utf8"));
+  delete pending.local_review_id;
+  writeFileSync(journal, JSON.stringify(pending));
+  const replay = await publishScreens({
+    cwd,
+    apiUrl,
+    fetchFunction: async (input, init) => {
+      assert.equal(String(input).split("/").at(-1), pending.id);
+      const request = JSON.parse(String(init?.body));
+      assert.equal(request.previous_revision_id, hostedId);
+      return Response.json(
+        {
+          project: { id },
+          review: { id: pending.id, plan_sha256: sha },
+          foundation_plan: { source_sha256: sha },
+        },
+        { headers: { etag: '"sha256:' + sha + '"' } },
+      );
+    },
+  });
+  assert.equal(replay.next_step, undefined);
+  assert.equal(
+    JSON.parse(readFileSync(path.join(dir, "state.json"), "utf8"))
+      .foundation_plan_etag,
+    '"sha256:' + sha + '"',
+  );
+  assert.equal(
+    JSON.parse(readFileSync(path.join(dir, "screen-review.json"), "utf8")).id,
+    pending.id,
+  );
+  assert(reviewedSources(cwd, pending.id));
+  assert(existsSync(path.join(dir, "screen-reviews", localId + ".json")));
+});

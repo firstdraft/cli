@@ -204,7 +204,18 @@ come from an older origin without the route. These routes require API 0.11.2.
 - `plan_migration_refused` includes the service's specific reason. Preserve the original Project, receipts and draft.
   If the owner chooses a new Project, first reconcile the recoverable Plan and Screen files with local edits in
   scratch. Use `plan setup` without `--revision` to look up the latest hosted Screen review ID in `review.id`.
-  Fetch that review separately from the current Head and resolve any missing sources. Use the reconciled files in a separate planning folder.
+  A reserved folder without a local publication receipt can instead read `review=<id>` from the **Download JSON**
+  link on the signed-in Project’s Plan tab. Fetch that review separately from the current Head and resolve any
+  missing sources. Use the reconciled files in a separate planning folder.
+
+A pending `.firstdraft/screen-pending.json` can be replayed with `screens publish`. A 0.12.x folder may instead
+hold `.firstdraft/sketch-pending.json` from the retired publication route. Preserve the journal and the working files.
+Read the journal’s `id`, then use `screens fetch --review <that-id> --output <new-directory>` in the original folder.
+A matching retrieved Plan and board establish which sources landed. Check the latest hosted review with `plan setup`
+and the independent Head with `plan fetch`. If the named revision is missing, verify the account, Project and the
+current sources before deciding what remains unpublished. Settle uncertain sources with the owner or support.
+Once the outcome is understood, archive the journal under a fresh private name and continue the reconciliation.
+Both apply and recording a reconciled base require this folder’s pending publication to be resolved.
 
 ## Ambiguous mutations
 

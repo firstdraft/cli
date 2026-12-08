@@ -3269,10 +3269,13 @@ async function runPlanMigrate(options) {
     return 0;
   }
   try {
-    const project = authenticatePinnedProject({
-      ...options,
-      staging: options.staging || parsed.values.staging,
-    });
+    const project = authenticatePinnedProject(
+      {
+        ...options,
+        staging: options.staging || parsed.values.staging,
+      },
+      { allowReserved: true },
+    );
     if (!project || !project.stateDirectory) {
       writeAuthenticationRequired(stderr);
       return 1;
@@ -3337,10 +3340,13 @@ async function runPlanFetch(options) {
     return 0;
   }
   try {
-    const project = authenticatePinnedProject({
-      ...options,
-      staging: options.staging || parsed.values.staging,
-    });
+    const project = authenticatePinnedProject(
+      {
+        ...options,
+        staging: options.staging || parsed.values.staging,
+      },
+      { allowReserved: true },
+    );
     if (!project || !project.stateDirectory) {
       writeAuthenticationRequired(stderr);
       return 1;
@@ -5034,7 +5040,7 @@ function recordedCompilation(stateDirectory) {
  * the origin `login` would select.
  *
  * @param {ServiceCommandOptions} options
- * @param {{fromApplication?: boolean}} [lookup]
+ * @param {{fromApplication?: boolean, allowReserved?: boolean}} [lookup]
  */
 function authenticatePinnedProject(
   {
@@ -5048,7 +5054,7 @@ function authenticatePinnedProject(
     staging,
     service,
   },
-  { fromApplication = false } = {},
+  { fromApplication = false, allowReserved = false } = {},
 ) {
   const authentication = authenticateApiCommand({
     fetchFunction: service.fetch(fetchFunction),
@@ -5066,7 +5072,10 @@ function authenticatePinnedProject(
         cwd: directory,
         selectOrigin: () => resolveLoginOrigin({ apiUrl, staging }),
       })
-    : { ...readPinnedProject({ cwd: directory }), fromApplication: false };
+    : {
+        ...readPinnedProject({ cwd: directory, allowReserved }),
+        fromApplication: false,
+      };
   if (staging && project.apiUrl !== STAGING_API_URL) {
     throw new PlanPushConfigurationError(
       "The requested API environment does not match the Project origin. No request was made.",

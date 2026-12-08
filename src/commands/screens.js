@@ -274,12 +274,11 @@ async function publishCurrentScreens({
   const latestReview =
     previous ?? readReviewFile(path.join(dir, "sketch-review.json"));
   // A lost acknowledgement can be replayed after this folder acquired a later review.
-  const previousLocalId = Object.hasOwn(pending, "local_review_id")
-    ? pending.local_review_id
-    : request.previous_revision_id;
+  // Older pending files recorded the hosted --after precondition but not the local receipt.
   const newerReview =
+    Object.hasOwn(pending, "local_review_id") &&
     latestReview &&
-    latestReview.id !== previousLocalId &&
+    latestReview.id !== pending.local_review_id &&
     latestReview.id !== pending.id;
   let localPlanChanged = false;
   if (pending.plan_before_sha256 && !newerReview) {

@@ -323,6 +323,57 @@ test("the accepted Plan base survives failure while replacing the publication st
   assert.equal(next.body.local_base.review_id, newReview);
 });
 
+test("a reserved Project can read what another session published without guessing the folder's Plan base", async (t) => {
+  const f = folder(t);
+  const stateFile = path.join(f.dir, "state.json");
+  writeFileSync(
+    stateFile,
+    JSON.stringify({
+      format: f.state.format,
+      project_id: project,
+      api_url: origin,
+      reserved: true,
+    }),
+  );
+  const noRequest = () => assert.fail("no request");
+  assert.equal(
+    (await f.invoke(["fetch", "--base", "--output", "unknown.json"], noRequest))
+      .body.error,
+    "plan_fetch_failed",
+  );
+  const fetched = await f.invoke(
+    ["fetch", "--output", "published.json"],
+    async () =>
+      new Response(dirty, {
+        headers: {
+          ETag: tag(published),
+          "Content-Type": "application/vnd.firstdraft.foundation-plan+json",
+        },
+      }),
+  );
+  assert.equal(fetched.status, 0, fetched.stderr);
+  const available = await f.invoke(["migrate"], async () =>
+    Response.json(preview),
+  );
+  assert.equal(available.status, 0, available.stderr);
+  assert.equal(available.body.local_base.plan_etag, null);
+  assert.equal(available.body.local_base.review_id, oldReview);
+  const marked = await f.invoke(
+    ["migrate", "--record-base", tag(converted), "--review", newReview],
+    async () => Response.json(current),
+  );
+  assert.equal(marked.body.local_base.plan_etag, tag(converted));
+  assert.equal(marked.body.local_base.published_plan_etag, null);
+  writeFileSync(
+    stateFile,
+    JSON.stringify({ format: f.state.format, project_id: project }),
+  );
+  assert.equal(
+    (await f.invoke(["migrate"], noRequest)).body.error,
+    "project_not_pushed",
+  );
+});
+
 test("a preview outside this CLI's migration formats never prepares an apply", async (t) => {
   const f = folder(t);
   for (const wrong of [

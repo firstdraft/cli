@@ -60,11 +60,16 @@ export function readPlanState({ cwd, fileSystem = DEFAULT_FILE_SYSTEM }) {
  * @param {object} options
  * @param {string} options.cwd
  * @param {PlanStateFileSystem} [options.fileSystem]
+ * @param {boolean} [options.allowReserved] Also allow an origin pinned by project start, before the first local publication receipt.
  */
-export function readPinnedProject({ cwd, fileSystem }) {
+export function readPinnedProject({ cwd, fileSystem, allowReserved = false }) {
   const projectDirectory = pinnedProjectDirectory(cwd, fileSystem);
   const state = readPlanState({ cwd: projectDirectory, fileSystem });
-  if (state.api_url === undefined || state.foundation_plan_etag === undefined) {
+  if (
+    state.api_url === undefined ||
+    (state.foundation_plan_etag === undefined &&
+      !(allowReserved && state.reserved))
+  ) {
     throw new PlanStateNotPushedError(
       "The local Foundation Plan has not been pushed.",
     );

@@ -57,7 +57,10 @@ function markerFor(directory, apiUrl, projectId) {
     !(marker.plan_etag === null || isStrongEtag(marker.plan_etag)) ||
     !nullableReview(marker.review_id) ||
     !nullableReview(marker.published_review_id) ||
-    typeof marker.published_plan_etag !== "string"
+    !(
+      marker.published_plan_etag === null ||
+      isStrongEtag(marker.published_plan_etag)
+    )
   )
     throw new PlanRecoveryError(
       "The reconciled base is invalid or belongs to another origin or Project. Restore the matching receipt before continuing.",
@@ -71,13 +74,13 @@ export function readPlanBase(directory, apiUrl, projectId) {
   if (
     state.project_id !== projectId ||
     state.api_url !== apiUrl ||
-    !state.foundation_plan_etag
+    (!state.foundation_plan_etag && !state.reserved)
   )
     throw new PlanRecoveryError(
       "The local Project identity changed. Reopen the original planning folder.",
     );
   const marker = markerFor(directory, apiUrl, projectId);
-  const published_plan_etag = state.foundation_plan_etag;
+  const published_plan_etag = state.foundation_plan_etag ?? null;
   const plan_etag =
     marker?.plan_etag && marker.published_plan_etag === published_plan_etag
       ? marker.plan_etag
@@ -142,11 +145,11 @@ export function acknowledgePlanBase(
   acceptedEtag,
 ) {
   const marker = markerFor(directory, apiUrl, projectId);
-  if (marker && previousEtag) {
+  if (marker) {
     writePrivateJson(path.join(directory, "reconciled-base.json"), {
       ...marker,
       plan_etag: acceptedEtag,
-      published_plan_etag: previousEtag,
+      published_plan_etag: previousEtag ?? null,
     });
   }
 }

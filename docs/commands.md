@@ -518,7 +518,10 @@ interrupted apply. A Project already on the new profile returns `status: current
 ### Preserve and reconcile local edits
 
 Preview and apply use the published sources. Both leave the dirty Plan, Screens and publication receipts in place.
-The `local_base` result contains `plan_etag` and `review_id` independently. A Plan push can have advanced the
+The `local_base` result contains `plan_etag` and `review_id` independently. A folder reserved with
+`project start` has a saved origin and Project ID, so it can fetch or preview a Plan published from another
+machine. Its local Plan base is null until verified. With no known Plan base, `plan fetch --base` asks for
+recovery; use an independently verified historical digest or resolve differences with the owner. A Plan push can have advanced the
 Plan base since the last Screen publication. Fetch each exact base, and fetch the current Head and latest review
 into separate scratch locations. For Screens, use `firstdraft screens fetch --review <id> --output <new-directory>`.
 The CLI reads the current Screen receipt or its predecessor `.firstdraft/sketch-review.json`. Recover a known
@@ -1270,6 +1273,7 @@ Use this checklist when a change adds a command or subcommand. Each step names t
    [version rule](https://github.com/firstdraft/cli/blob/main/RELEASING.md#versions), and apply it with the
    [version pull request](https://github.com/firstdraft/cli/blob/main/RELEASING.md#prepare-the-version-pull-request)
    steps. If the command needs a route or response that the accepted API range lacks, the Service ships it first
-   under a new API-contract version. Then raise `requires.api_contract` in `release/compatibility.json` and
-   `API_CONTRACT_RANGE` in `src/service-client.js`, and align the Skills CLI requirement. The CLI then stops at a
-   Service outside the new range, as [update line and refusals](#update-line-and-refusals) describes.
+   under a new API-contract version. When only the new command needs that patch, document its minimum and handle
+   the older service’s missing route, as `plan fetch` and `plan migrate` do. Existing commands can keep their accepted
+   range. A package-wide minimum changes both `requires.api_contract` in `release/compatibility.json` and
+   `API_CONTRACT_RANGE` in `src/service-client.js`. Align the Skills CLI requirement when it bundles this version.
