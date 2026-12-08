@@ -186,13 +186,25 @@ is reported as itself, with its recovery data, after the stop line.
 ## Plan source and migration recovery
 
 `plan_fetch_failed` leaves the output absent or preserves the file already there. Choose a fresh filename in an
-existing scratch directory. A `plan_source_not_found` problem means the Project has no source at the requested
-digest. Recover verified local bytes or ask the owner about the base. A `project_not_found` problem can mean
-the login or Project is different. Check the original folder and login. A 404 without a service problem can
-come from an older origin without the route. These routes require API 0.11.2.
+existing scratch directory. These routes require API 0.11.2. Check the service problem in `response.code`.
+
+- `400 invalid_source_sha256` means the requested digest is malformed. Pass the 64 lowercase hexadecimal
+  characters from the expected source’s SHA-256 to `--sha256`.
+- `404 plan_source_not_found` means this Project has no Head, or no stored source matches the requested digest.
+  Verify the Project and digest. Recover a local copy whose SHA-256 matches the expected digest, or ask the owner
+  to identify the base.
+- `409 plan_source_unavailable` means the stored bytes disagree with their recorded SHA-256. Treat that source as
+  unverified and preserve the working files. Use a local copy only after verifying it against the expected digest,
+  or contact First Draft support.
+
+A `project_not_found` problem can mean the login or Project is different. Check the original folder and login.
+A 404 without a service problem can come from an older origin without the route.
 
 `plan_migration_failed` preserves the draft and existing preview. Check `response.code` and `response.detail`:
 
+- `400 invalid_migration_receipt` means the service could not validate the apply receipt. Keep the saved receipt
+  intact. With a CLI that matches the service, run `firstdraft plan migrate` in the original folder, check the
+  fresh preview, and apply its returned `preview_sha256`.
 - `plan_migration_busy` means Analysis or Compile is active. Wait, then retry.
 - After a timeout, connection failure or invalid apply response, replay the identical `--apply <preview-digest>`.
   A successful read-back returns `already_migrated`. The same receipt works from two sessions for this owner.
