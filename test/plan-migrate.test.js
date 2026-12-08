@@ -368,10 +368,9 @@ test("a reserved Project can read what another session published without guessin
     stateFile,
     JSON.stringify({ format: f.state.format, project_id: project }),
   );
-  assert.equal(
-    (await f.invoke(["migrate"], noRequest)).body.error,
-    "project_not_pushed",
-  );
+  const fresh = await f.invoke(["migrate"], noRequest);
+  assert.equal(fresh.body.error, "project_not_pushed");
+  assert.match(fresh.body.detail, /existing Project’s planning folder/);
 });
 
 test("a preview outside this CLI's migration formats never prepares an apply", async (t) => {

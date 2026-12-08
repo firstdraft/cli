@@ -3370,7 +3370,22 @@ async function runPlanFetch(options) {
 
 /** @param {Writer} stderr @param {unknown} error @param {string} kind @param {string} [apply] */
 function writePlanRecoveryError(stderr, error, kind, apply) {
-  const status = writePinnedProjectError(stderr, error);
+  if (error instanceof PlanStateNotPushedError) {
+    writeJson(stderr, {
+      error: "project_not_pushed",
+      detail:
+        "Reopen the existing Project’s planning folder with its saved origin and Project ID. No request was made.",
+    });
+    return 1;
+  }
+  if (error instanceof PlanPushLocalError) {
+    writeJson(stderr, {
+      error: "local_input_unreadable",
+      detail: error.message,
+    });
+    return 1;
+  }
+  const status = writeAccountCommandError(stderr, error);
   if (status !== null) return status;
   if (
     error instanceof PlanRecoveryError &&
