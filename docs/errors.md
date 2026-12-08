@@ -208,7 +208,7 @@ come from an older origin without the route. These routes require API 0.11.2.
   link on the signed-in Project’s Plan tab. Fetch that review separately from the current Head and resolve any
   missing sources. Use the reconciled files in a separate planning folder.
 
-A pending `.firstdraft/screen-pending.json` can be replayed with `screens publish`. A 0.12.x folder may instead
+A pending `.firstdraft/screen-pending.json` can be replayed with `screens publish`. A folder created with the earlier sketches commands may instead
 hold `.firstdraft/sketch-pending.json` from the retired publication route. Preserve the journal and the working files.
 Read the journal’s `id`, then use `screens fetch --review <that-id> --output <new-directory>` in the original folder.
 A matching retrieved Plan and board establish which sources landed. Check the latest hosted review with `plan setup`
