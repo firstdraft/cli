@@ -29,6 +29,21 @@ const media = new Map(
     ".woff2": "font/woff2",
   }),
 );
+/** @param {unknown} name @returns {name is string} */
+export function isScreenFilePath(name) {
+  return (
+    typeof name === "string" &&
+    name.length <= 2048 &&
+    name
+      .split("/")
+      .every((part) => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(part)) &&
+    media.has(path.extname(name))
+  );
+}
+
+/** @typedef {{id:string,name:string,source:string,sample_keys:string[],plan_subjects:string[]}} BoardScreen */
+/** @typedef {{screens: BoardScreen[], assets:string[]}} Board */
+
 /** @param {string} cwd */
 export function loadSources(cwd, publishing = false) {
   const root = realpathSync(path.join(cwd, "screens"));
@@ -60,8 +75,25 @@ export function loadSources(cwd, publishing = false) {
     return readFileSync(file);
   }
   const boardBytes = load("board.json");
-  /** @type {{screens:{id:string,name:string,source:string,sample_keys:string[],plan_subjects:string[]}[],assets:string[]}} */
+  /** @type {Board} */
   const board = JSON.parse(boardBytes.toString());
+  validateBoard(board, publishing);
+  const files = new Map([["board.json", boardBytes]]);
+  for (const name of [
+    ...board.assets,
+    ...board.screens.map((screen) => screen.source),
+  ]) {
+    if (!media.has(path.extname(name)))
+      throw new ScreenError(
+        "Use HTML, CSS, images or WOFF2 fonts for screen sources.",
+      );
+    files.set(name, load(name));
+  }
+  return { board, files };
+}
+
+/** @param {Board} board @param {boolean} publishing */
+export function validateBoard(board, publishing) {
   if (
     !board ||
     !Array.isArray(board.screens) ||
@@ -123,18 +155,6 @@ export function loadSources(cwd, publishing = false) {
         "Declare each HTML file as a screen. Use CSS, images or WOFF2 fonts in assets.",
       );
   }
-  const files = new Map([["board.json", boardBytes]]);
-  for (const name of [
-    ...board.assets,
-    ...board.screens.map((screen) => screen.source),
-  ]) {
-    if (!media.has(path.extname(name)))
-      throw new ScreenError(
-        "Use HTML, CSS, images or WOFF2 fonts for screen sources.",
-      );
-    files.set(name, load(name));
-  }
-  return { board, files };
 }
 
 /** @param {ReturnType<typeof loadSources>} sources @param {string} plan */

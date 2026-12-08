@@ -1,3 +1,4 @@
+import { fetchScreens } from "./commands/screens-fetch.js";
 import { parseArgs } from "node:util";
 
 import {
@@ -150,6 +151,7 @@ import {
   CompilationRecordWriteError,
   PlanStateNotPushedError,
   isUuidV7,
+  isStrongEtag,
   readPinnedOrApplicationProject,
   readPinnedProject,
   readRecordedCompilation,
@@ -185,7 +187,7 @@ Commands:
   plan         Work with Foundation Plans
   project      Start or reopen a hosted Project
   report       Send a progress or failure report to First Draft
-  screens      Publish a board and its working Foundation Plan
+  screens      Publish a board or fetch a published review’s sources
   start        Check versions, login, and reports before other work
 
 Options:
@@ -459,9 +461,10 @@ Generated keys are at most 63 ASCII bytes.
 const PLAN_PUSH_HELP = `First Draft CLI
 
 Usage:
-  firstdraft plan push
+  firstdraft plan push [--if-match <etag>]
 
 Options:
+      --if-match <etag>  Push against the exact Head reconciled locally
       --staging  Use staging; reject a different saved origin
   -h, --help     Show help
 
@@ -809,7 +812,7 @@ const PLAN_PUSH_INVALID_ARGUMENTS_DETAIL =
 const PLAN_PUSH_LOCAL_INPUT_UNREADABLE_DETAIL =
   "Could not read the local First Draft Plan or state. No network request was made. Preserve the local files for manual recovery.";
 const PLAN_PUSH_REQUEST_OUTCOME_UNKNOWN_DETAIL =
-  "The Plan may have been accepted, but the response could not be verified, so local state was not changed. Run the same command once more, with the same options and environment. If First Draft rejects it with status 412, its Plan is no longer the one this folder last pushed: the first push may have landed, or another copy of this Project pushed. If nothing else pushes this Project, start a new one: run 'firstdraft plan init --name <name>' in a new folder, copy this .firstdraft/foundation-plan.json over the new one, and push from there to this folder's origin: the api_url in its .firstdraft/state.json, or, when a first push never saved one, the origin that push used. Use --staging for staging or the same FIRSTDRAFT_API_URL for a custom origin.";
+  "The Plan may have been accepted, but the response could not be verified, so local state was not changed. Run the same command once more, with the same options and environment. If First Draft rejects it with status 412, the create or update precondition no longer matches. The first push may have landed, or another writer may have changed the Head. In a previously pushed folder, reconcile the signed-in Head download at /projects/<project-id>/foundation-plan?download=1 and push with --if-match and its complete ETag. For an initial push that never saved an ETag, start a new Project: run 'firstdraft plan init --name <name>' in a new folder, copy this .firstdraft/foundation-plan.json over the new one, and push from there to this folder's origin: the api_url in its .firstdraft/state.json, or, when a first push never saved one, the origin that push used. Use --staging for staging or the same FIRSTDRAFT_API_URL for a custom origin.";
 const PLAN_PUSH_SERVER_REJECTED_DETAIL = "First Draft rejected the Plan.";
 const AUTHENTICATION_REQUIRED_DETAIL =
   "First Draft authentication is required. Run 'firstdraft login' for the same environment, or set FIRSTDRAFT_API_TOKEN for production or custom origins, or FIRSTDRAFT_STAGING_API_TOKEN for staging.";
@@ -854,7 +857,7 @@ const PLAN_COMPILE_LOCAL_INPUT_UNREADABLE_DETAIL =
 const PLAN_COMPILE_NOT_PUSHED_DETAIL =
   "The current Foundation Plan could not be associated with a pushed Project.";
 const PLAN_COMPILE_REQUEST_OUTCOME_UNKNOWN_DETAIL =
-  "The current Plan may have been accepted, but its response could not be verified, so local state was not changed. Run the same command once more, with the same options and environment. If First Draft rejects the push with status 412, its Plan is no longer the one this folder last pushed: the first push may have landed, or another copy of this Project pushed. If nothing else pushes this Project, start a new one: run 'firstdraft plan init --name <name>' in a new folder, copy this .firstdraft/foundation-plan.json over the new one, and compile from there with the same options and this folder's origin: the api_url in its .firstdraft/state.json, or, when a first push never saved one, the origin that push used. Use --staging for staging or the same FIRSTDRAFT_API_URL for a custom origin.";
+  "The current Plan may have been accepted, but its response could not be verified, so local state was not changed. Run the same command once more, with the same options and environment. If First Draft rejects the push with status 412, the create or update precondition no longer matches. The first push may have landed, or another writer may have changed the Head. In a previously pushed folder, reconcile the signed-in Head download at /projects/<project-id>/foundation-plan?download=1 and push with --if-match and its complete ETag. For an initial push that never saved an ETag, start a new Project: run 'firstdraft plan init --name <name>' in a new folder, copy this .firstdraft/foundation-plan.json over the new one, and compile from there with the same options and this folder's origin: the api_url in its .firstdraft/state.json, or, when a first push never saved one, the origin that push used. Use --staging for staging or the same FIRSTDRAFT_API_URL for a custom origin.";
 const PLAN_COMPILE_PLAN_REJECTED_DETAIL =
   "First Draft rejected the current Foundation Plan.";
 const PLAN_COMPILE_ANALYSIS_REJECTED_DETAIL =
@@ -3056,6 +3059,7 @@ async function runPlanPush({
       args: [...argv],
       options: {
         staging: { type: "boolean" },
+        "if-match": { type: "string" },
         help: { type: "boolean", short: "h" },
       },
       allowPositionals: false,
@@ -3064,7 +3068,12 @@ async function runPlanPush({
     }),
   );
 
-  if (!parsed || repeatedValueOption(parsed.tokens)) {
+  if (
+    !parsed ||
+    repeatedValueOption(parsed.tokens) ||
+    (parsed.values["if-match"] !== undefined &&
+      !isStrongEtag(parsed.values["if-match"]))
+  ) {
     writeJson(stderr, {
       error: "invalid_arguments",
       detail: PLAN_PUSH_INVALID_ARGUMENTS_DETAIL,
@@ -3094,6 +3103,7 @@ async function runPlanPush({
     result = await service.settle(
       pushPlan({
         cwd,
+        ifMatch: parsed.values["if-match"],
         apiUrl: authentication.apiUrl,
         fetchFunction: authentication.fetchFunction,
         fileSystem: planPushFileSystem,
@@ -5256,28 +5266,33 @@ async function runScreenCommand({
   service,
 }) {
   const start = argv[0] === "project";
-  const subcommand = start ? "start" : "publish";
+  const fetch = !start && argv[1] === "fetch";
+  const subcommand = start ? "start" : fetch ? "fetch" : "publish";
   const group = start ? "project" : "screens";
   const command = `firstdraft ${group} ${subcommand}`;
-  const help = `Usage: ${command} [--staging]${start ? "" : " [--after <revision> --head <sha256>]"}\n${start ? "Create or reopen this directory's hosted Project before drafting its Plan." : "Publish the screen files declared in screens/board.json with the local Foundation Plan."}\n`;
+  const startHelp =
+    "Usage: firstdraft project start [--staging]\nCreate or reopen this directory's hosted Project before drafting its Plan.\n";
+  const publishHelp =
+    "Usage: firstdraft screens publish [--staging] [--after <revision> --head <sha256>]\nPublish the screen files declared in screens/board.json with the local Foundation Plan.\n";
+  const fetchHelp =
+    "Usage: firstdraft screens fetch --review <review-id> --output <new-directory> [--staging]\nFetch this review's exact Plan and source files with a reconstructed board.json.\n";
   if (argv[1] !== subcommand)
     return runCommandGroup(
       { argv: argv.slice(1), stdout, stderr },
       group,
-      help,
+      start ? startHelp : publishHelp + "\n" + fetchHelp,
     );
+  const help = start ? startHelp : fetch ? fetchHelp : publishHelp;
   const parsed = parseArguments(() =>
     parseArgs({
       args: argv.slice(2),
       options: {
         staging: { type: "boolean" },
         help: { type: "boolean", short: "h" },
-        ...(!start
-          ? {
-              after: { type: /** @type {const} */ ("string") },
-              head: { type: /** @type {const} */ ("string") },
-            }
-          : {}),
+        review: { type: "string" },
+        output: { type: "string" },
+        after: { type: "string" },
+        head: { type: "string" },
       },
       allowPositionals: false,
       tokens: true,
@@ -5287,8 +5302,17 @@ async function runScreenCommand({
   if (
     !parsed ||
     repeatedValueOption(parsed.tokens) ||
+    (!fetch &&
+      (parsed.values.review !== undefined ||
+        parsed.values.output !== undefined)) ||
+    (fetch &&
+      !parsed.values.help &&
+      (!isUuidV7(parsed.values.review) ||
+        !parsed.values.output ||
+        parsed.values.output.includes("\0"))) ||
     ((parsed.values.after !== undefined || parsed.values.head !== undefined) &&
       (start ||
+        fetch ||
         (parsed.values.after !== "none" && !isUuidV7(parsed.values.after)) ||
         typeof parsed.values.head !== "string" ||
         (parsed.values.head !== "none" &&
@@ -5317,17 +5341,27 @@ async function runScreenCommand({
       writeAuthenticationRequired(stderr);
       return 1;
     }
-    const result = await service.settle(
-      start
-        ? startProject({ cwd: cwd ?? getCwd(), ...auth })
-        : publishScreens({
-            throwIfStopped: service.throwIfStopped,
-            cwd: cwd ?? getCwd(),
-            ...auth,
-            after: parsed.values.after,
-            head: parsed.values.head,
-          }),
-    );
+    const options = {
+      cwd: cwd ?? getCwd(),
+      ...auth,
+      throwIfStopped: service.throwIfStopped,
+    };
+    /** @type {Promise<unknown>} */
+    let request;
+    if (start) request = startProject(options);
+    else if (fetch)
+      request = fetchScreens({
+        ...options,
+        review: /** @type {string} */ (parsed.values.review),
+        output: /** @type {string} */ (parsed.values.output),
+      });
+    else
+      request = publishScreens({
+        ...options,
+        after: parsed.values.after,
+        head: parsed.values.head,
+      });
+    const result = await service.settle(request);
     writeJson(stdout, result);
     return 0;
   } catch (error) {

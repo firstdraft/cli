@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import { isFileSystemError } from "./file-system.js";
+import { isFileSystemError, isPortableComponent } from "./file-system.js";
 import { isUuidV7 } from "./plan-state.js";
 import {
   materializeRootOutput,
@@ -64,11 +64,9 @@ const RELEASE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const OWNER_PATTERN = /^[A-Za-z][A-Za-z0-9_.:-]*$/;
 const COMPONENT_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/;
-const WINDOWS_DEVICE_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 const STRICT_BASE64_PATTERN =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const MAX_PATH_BYTES = 1_024;
-const MAX_COMPONENT_BYTES = 255;
 const MAX_IDENTIFIER_BYTES = 256;
 const DIRECTORY_MODE = 0o755;
 const POSIX_MODE_BITS_SUPPORTED = process.platform !== "win32";
@@ -551,21 +549,12 @@ function isArtifactPath(value) {
   }
 
   const components = value.split("/");
-  return components.every((component) => {
-    if (
-      component.length === 0 ||
-      component === "." ||
-      component === ".." ||
-      Buffer.byteLength(component) > MAX_COMPONENT_BYTES ||
-      !COMPONENT_PATTERN.test(component) ||
-      component.endsWith(".") ||
-      component.toLowerCase() === ".git"
-    ) {
-      return false;
-    }
-
-    return !WINDOWS_DEVICE_PATTERN.test(component.split(".", 1)[0] ?? "");
-  });
+  return components.every(
+    (component) =>
+      isPortableComponent(component) &&
+      COMPONENT_PATTERN.test(component) &&
+      component.toLowerCase() !== ".git",
+  );
 }
 
 /** @param {unknown} value */

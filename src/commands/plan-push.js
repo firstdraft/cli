@@ -71,6 +71,7 @@ export class PlanPushStateWriteError extends Error {
 
 /**
  * @typedef {object} PushPlanOptions
+ * @property {string} [ifMatch]
  * @property {boolean} [holdsRootReservation]
  * @property {string} cwd
  * @property {string} [apiUrl]
@@ -116,6 +117,7 @@ async function pushCurrentPlan(
   {
     cwd,
     apiUrl,
+    ifMatch,
     fetchFunction = globalThis.fetch,
     fileSystem = DEFAULT_FILE_SYSTEM,
     createTemporaryId = randomUUID,
@@ -124,6 +126,13 @@ async function pushCurrentPlan(
   initialState,
 ) {
   const state = initialState ?? readPlanState({ cwd, fileSystem });
+  if (
+    ifMatch !== undefined &&
+    !(isStrongEtag(ifMatch) && state.api_url && state.foundation_plan_etag)
+  )
+    throw new PlanStateConfigurationError(
+      "--if-match requires a complete strong ETag and a Project previously pushed from this folder.",
+    );
   const directory = path.join(cwd, ".firstdraft");
   const planPath = path.join(directory, "foundation-plan.json");
   const statePath = path.join(directory, "state.json");
@@ -137,7 +146,7 @@ async function pushCurrentPlan(
     Accept: "application/json, application/problem+json",
     "Content-Type": FOUNDATION_PLAN_MEDIA_TYPE,
     ...(state.foundation_plan_etag
-      ? { "If-Match": state.foundation_plan_etag }
+      ? { "If-Match": ifMatch ?? state.foundation_plan_etag }
       : { "If-None-Match": "*" }),
   };
 

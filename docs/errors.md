@@ -52,7 +52,9 @@ For a root-output journal, follow the root-adoption recovery instructions below.
 The service problem appears in `response` when the CLI can verify its shape:
 
 - `409 screen_review_conflict` in `screen_review_failed` means the submitted revision conflicts with the hosted
-  Project. Open the Project URL, inspect the current review and reconcile its changes locally. Then run
+  Project. Fetch `response.current_review.id` with `firstdraft screens fetch --review <id> --output <new-directory>`
+  and compare its sources with your working files. If the Head differs from the review's Plan digest, inspect the
+  signed-in Head download at `/projects/<project-id>/foundation-plan?download=1` before reconciling the Plan. Then run
   `firstdraft screens publish --after <current-review-id> --head <current-head-sha256>` using the identities
   returned in `response.current_review.id` and `response.head_sha256`. Use `none` for a missing review or Head.
   An interrupted rebased publication accepts the same two options on replay.
@@ -69,7 +71,14 @@ The service problem appears in `response` when the CLI can verify its shape:
   smaller source bundle may fit if only the stored byte budget is limiting it. At the revision-count limit, continue
   the walkthrough using local HTML.
 
-Restore missing approved source from the planning folder or review a reconstruction. When an older service lacks
+A failed `screens fetch` is safe to retry in a fresh output directory. If the destination filesystem cannot
+preserve every submitted name exactly (for example, two directories differing only in case, or a reserved
+Windows device name), choose a compatible volume or rename the files and references in the original planning
+folder and publish a new review. For a 404, check the Project and revision ID;
+the fetch endpoint requires API 0.11.1. A 422 with `screen_review_source_unavailable` means the service cannot
+supply the complete original bundle, including for historical capture-only reviews. Use the original planning
+folder or reconstruct the board and submit it for a new review. A fetched board's formatting may differ from the
+local receipt; Compile continues to check the original published working files. When an older service lacks
 the hosted endpoint, use local HTML for the walkthrough until the service and CLI are matched.
 
 ## Project setup recovery
@@ -180,9 +189,12 @@ phase-specific recovery:
 - `phase: "push"`, and `request_outcome_unknown` from `plan push`, mean the Plan may have been accepted, but the
   response could not be verified, so local state was not changed. Run the same command once more, with the same
   options and environment; a first push without a pinned origin otherwise goes to production. If First Draft accepts
-  it, carry on. If it answers `server_rejected` with status `412` (`precondition_failed`), its Plan is no longer the
-  one this folder last pushed: the first push may have landed, or another copy of the Project pushed. If another
-  copy holds newer work, continue from that copy. Otherwise start a new Project, which forks this one: run
+  it, carry on. If it answers `server_rejected` with status `412` (`precondition_failed`), the create or update precondition no longer
+  matches. The first push may have landed, or another writer may have changed the Head. If another
+  copy holds newer work, reconcile it. When the folder has a saved origin and ETag, reconcile the signed-in
+  Head download at `/projects/<project-id>/foundation-plan?download=1` and send the merged Plan using `firstdraft plan push --if-match <complete-etag>`.
+  Copy that download response's strong ETag exactly, including the double quotes. A second 412 requires another
+  comparison. For a first push that never saved an ETag, start a new Project, which forks this one: run
   `firstdraft plan init --name <name>` in a new folder, copy `.firstdraft/foundation-plan.json` from the old folder
   over the new one, and push or compile from there with the same options and the old folder's origin: the `api_url`
   in its `.firstdraft/state.json`, or, when a first push never saved one, the origin that push used. Select it with
@@ -256,7 +268,9 @@ credential, but it must continue from the retained ID rather than starting anoth
 ## Stuck Compilation recovery
 
 A `422 unsupported_plan_format` in `compilation_start_rejected` names the required Plan format in
-`response.detail`. A Project keeps its original target profile. If that profile has been retired,
+`response.detail`. When an operator has migrated the Project in place, reconcile the current Head and
+working files in its original folder using the [Plan push](commands.md#push-a-foundation-plan) or
+[Screen review recovery](#screen-review-recovery) instructions. When a retired Project cannot be migrated,
 start a new Project in a fresh folder. For hosted Screens, run `firstdraft project start` there first.
 Run `firstdraft plan init --name <name>` and copy your authored Plan content into the new Plan, keeping its
 new format and target. For Screens, bring over the files under `screens/`, use `data-screen-key` and
@@ -266,7 +280,7 @@ For Screens, use the new revision ID. The original published review still opens.
 
 If `compilation download` encounters an artifact in an earlier Plan format, it reports `invalid_artifact`.
 `compilation status` can still show the retained result. To generate a current artifact from a retired Project,
-follow the new-Project steps above.
+follow the migration or new-Project steps above.
 
 A Project allows one active Compilation. While one is queued or running, `plan push` and `plan compile` report
 `server_rejected` with First Draft's `409 compilation_active` problem in `response`, because the Plan cannot be
