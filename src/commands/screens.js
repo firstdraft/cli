@@ -119,6 +119,11 @@ function readReview(cwd, revision) {
   const file = revision
     ? path.join(cwd, ".firstdraft", "screen-reviews", revision + ".json")
     : path.join(cwd, ".firstdraft", "screen-review.json");
+  return readReviewFile(file);
+}
+
+/** @param {string} file */
+function readReviewFile(file) {
   if (!existsSync(file)) return null;
   /** @type {{id:string,plan_sha256:string,files:Record<string,string>}} */
   const receipt = JSON.parse(readLocalFile(file, 1024 * 1024).toString());
@@ -162,7 +167,12 @@ async function publishCurrentScreens({
   const replay = existsSync(pendingFile);
   const planFile = path.join(dir, "foundation-plan.json");
   if (!replay) {
-    const previous = after === "none" ? null : (after ?? readReview(cwd)?.id);
+    const previous =
+      after === "none"
+        ? null
+        : (after ??
+          readReview(cwd)?.id ??
+          readReviewFile(path.join(dir, "sketch-review.json"))?.id);
     const planBytes = readLocalFile(planFile, 1024 * 1024);
     if (!isUtf8(planBytes))
       throw new ScreenError("The Foundation Plan must contain valid UTF-8.");

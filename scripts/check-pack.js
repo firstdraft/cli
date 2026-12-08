@@ -53,6 +53,7 @@ if (result.status !== 0) {
     "src/commands/plan-setup.js",
     "src/commands/plan-status.js",
     "src/commands/report.js",
+    "src/commands/screens-fetch.js",
     "src/commands/screens.js",
     "src/commands/start.js",
     "src/compilation-artifact.js",

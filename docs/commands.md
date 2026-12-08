@@ -17,6 +17,7 @@ inspection, resolution, deferral, and owner questions. It requires API contract 
 | ------------------------------------- | ------- | --------------------------------------------------------------------- |
 | `firstdraft start`                    | Yes     | Check versions, login, and reports before other work                  |
 | `firstdraft project start`            | Yes     | Create or reopen the owner’s Project before a Plan                    |
+| `firstdraft screens fetch`            | Yes     | Fetch a pinned review’s Plan and editable sources to a new directory  |
 | `firstdraft screens publish`          | Yes     | Read the declared screen files and publish them with the working Plan |
 | `firstdraft plan init`                | No      | Create an empty local Foundation Plan and Project identity            |
 | `firstdraft generate application-key` | No      | Preview deterministic name-to-key derivation                          |
@@ -90,6 +91,35 @@ Record the returned review ID with the owner's feedback. After separate Compile 
 checks the exact local Plan and every selected source before starting. The service checks the requested revision
 and Plan ETag together. Find the editable sources under `.firstdraft/design/screens/` in either output. A retained download of a screen-linked Compilation uses its per-revision local receipt and requires restoration of that revision’s Plan and source files. Complete
 the Rails integration and exercise the selected flows as part of the app's own implementation.
+
+### Fetch a published review
+
+From the original planning folder, run:
+
+```sh
+firstdraft screens fetch --review <review-id> --output ../published-review
+```
+
+The command reads that revision from the Project's saved origin (API 0.11.1 or a later patch on that API line).
+Choose an absent directory under an existing parent. The result identifies the Project, review, Plan digest,
+absolute output path and number of submitted files. The copy contains the exact submitted
+`.firstdraft/foundation-plan.json` and every submitted HTML, CSS, image and font under `screens/`,
+including assets unused by any screen. The service kept the board's ordered screen declarations, file paths and
+digests. The CLI reconstructs `screens/board.json` from those declarations. Its original formatting, additional
+local keys and raw file hash are unavailable.
+
+Compare the files in the new directory with your working Plan and `screens/`:
+
+```sh
+git diff --no-index -- .firstdraft/foundation-plan.json ../published-review/.firstdraft/foundation-plan.json
+git diff --no-index -- screens ../published-review/screens
+```
+
+For a working folder that still uses `sketches/`, compare it with the fetched `screens/` directory.
+These commands return status 1 when files differ. Treat a formatting-only difference in the reconstructed board as such. Apply the changes you choose in the original planning folder,
+where the Project state and publication receipts live. A fetched copy cannot authorize Compile.
+On the first new publication from a planning folder that used Sketches, `screens publish` uses its saved
+`.firstdraft/sketch-review.json` when the current receipt is absent. An older revision or Head still conflicts.
 
 ## Select an environment and authenticate
 
@@ -279,8 +309,9 @@ Beyond the header, a command sends only what it needs:
 | `login`, `logout`                         | OAuth parameters; `logout` sends the saved token to revoke it                                                                                                                                                                  |
 | `start`                                   | An account read, and nothing without a token                                                                                                                                                                                   |
 | `project start`                           | The reserved Project ID in the request path                                                                                                                                                                                    |
+| `screens fetch`                           | Project ID and requested review ID                                                                                                                                                                                             |
 | `screens publish`                         | Project ID for theme selection, revision ID, previous revision and Head preconditions, exact Plan text and digest, screen names and order, declared HTML and asset files and their digests, and referenced Plan and sample IDs |
-| `plan push`, Plan-only `plan compile`     | The exact local Plan bytes and the saved Head ETag                                                                                                                                                                             |
+| `plan push`, Plan-only `plan compile`     | The exact local Plan bytes and the saved Head ETag, or the ETag supplied to `plan push --if-match`                                                                                                                             |
 | `plan compile --revision`                 | The approved revision ID and Plan ETag in request headers, with Project, analysis and Compilation reads. The Plan bytes are already hosted.                                                                                    |
 | `plan setup`                              | The Project ID and, when supplied, the review ID and workshop context                                                                                                                                                          |
 | `plan status`, `compilation *`, `account` | Only the IDs in the request path                                                                                                                                                                                               |
@@ -459,8 +490,23 @@ firstdraft plan push
 ```
 
 The command sends the exact bytes in `.firstdraft/foundation-plan.json`. In a Plan-only workflow the first push conditionally creates the
-Project. After `project start`, a push requires the reserved Project to exist. Later pushes replay the complete ETag
+Project. After `project start`, a push requires the reserved Project to exist. By default, later pushes replay the complete ETag
 saved in `.firstdraft/state.json` so a stale writer cannot replace a newer Plan. Successful responses and server diagnostics are printed as JSON for an agent to inspect.
+
+After another writer or an operator migration advances a previously pushed Project, open its current
+**Download JSON** and reconcile that Plan with your working file. The signed-in Head download is
+`/projects/<project-id>/foundation-plan?download=1`. A URL with a `review` query identifies a historical Plan.
+To push once against the version you inspected,
+pass its complete, strong HTTP ETag, including both double quotes, as one shell argument:
+
+```sh
+firstdraft plan push --if-match '"<server-issued-opaque-value>"'
+```
+
+This option requires a previously pushed Project and uses its saved origin. Only an accepted response advances
+the local ETag. If the Head changed again, the service returns 412. Read and reconcile the new Head before another
+push. For a Project with reviewed Screens, publish your reconciled Plan and board using the review and Head
+preconditions in [Screen review recovery](errors.md#screen-review-recovery).
 
 The first successful Plan-only push pins the normalized API origin in local state. A hosted Project already has its origin from `project start`. See
 [environment selection and authentication](#select-an-environment-and-authenticate) for production, staging, custom
@@ -1043,6 +1089,7 @@ timeout. Each request takes its method and path from one
 | ------ | ------------------------------------------------------------------------------------------ | ------------------------------------ |
 | `PUT`  | `/v1/projects/{project_id}`                                                                | Start or reopen an owned Project     |
 | `GET`  | `/v1/projects/{project_id}/review-theme`                                                   | Read the selected review theme       |
+| `GET`  | `/v1/projects/{project_id}/screen-reviews/{revision_id}/source`                            | Fetch exact published review source  |
 | `PUT`  | `/v1/projects/{project_id}/screen-reviews/{revision_id}`                                   | Publish a board and working Plan     |
 | `PUT`  | `/v1/projects/{project_id}/foundation-plan`                                                | Create or replace the Head           |
 | `GET`  | `/v1/projects/{project_id}/analysis`                                                       | Read the Head's current analysis     |
@@ -1064,7 +1111,7 @@ timeout. Each request takes its method and path from one
 | `POST` | `/oauth/device_authorization`                                                              | Start a device-flow login            |
 | `POST` | `/oauth/revoke`                                                                            | Revoke a saved token                 |
 
-`project start` reserves or reopens the Project. A fresh `screens publish` reads the theme selection and sends the declared screen files and working Plan together. A pending retry sends the saved publication.
+`project start` reserves or reopens the Project. A fresh `screens publish` reads the theme selection and sends the declared screen files and working Plan together. A pending retry sends the saved publication. `screens fetch` reads one pinned review from the same Project.
 `plan push` sends the Plan `PUT`, and `plan status` reads the analysis. Plan-only `plan compile` does both, while `--revision` reads analysis for the published Plan. Compile then starts a
 Compilation, polls it, and downloads its artifact.
 `compilation status` reads one retained Compilation. `compilation download` reads it and downloads its artifact.
@@ -1079,7 +1126,7 @@ and, with reports on, posts its note.
 CLI, opens `/oauth/authorize` and `/device`, so they have no rows.
 
 The first push sends `If-None-Match: *`. Later pushes and the Compilation start `POST` send the saved Head ETag in
-`If-Match`. The cancel `POST` sends no precondition header. The resolution, deferral, and owner-question `POST`s send
+`If-Match`, unless `plan push --if-match` supplies the Head ETag to use. The cancel `POST` sends no precondition header. The resolution, deferral, and owner-question `POST`s send
 a JSON body and no precondition header.
 
 The `/v1` routes require API contract `0.11.0` or a later patch on the same minor line. `API_CONTRACT_RANGE` in `src/service-client.js` declares that range,

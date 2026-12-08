@@ -1040,3 +1040,60 @@ test("a service without live screen support leaves the Plan untouched and create
     assert(!existsSync(path.join(cwd, ".firstdraft", "screen-pending.json")));
   }
 });
+
+test("the first Screens publication uses the last CLI 0.12.x receipt as its revision precondition", async (t) => {
+  const cwd = directory(t);
+  const projectId = generateUuidV7();
+  initializePlan({ cwd, projectId, applicationKey: "my_app", name: "My app" });
+  const dir = path.join(cwd, ".firstdraft"),
+    legacyReview = generateUuidV7(),
+    head = "a".repeat(64);
+  writeFileSync(
+    path.join(dir, "state.json"),
+    JSON.stringify({
+      format: "firstdraft.cli-state/1",
+      project_id: projectId,
+      api_url: apiUrl,
+      foundation_plan_etag: '"sha256:' + head + '"',
+    }),
+  );
+  writeFileSync(
+    path.join(dir, "sketch-review.json"),
+    JSON.stringify({
+      id: legacyReview,
+      plan_sha256: head,
+      files: { "board.json": digest("{}") },
+    }),
+  );
+  draw(cwd);
+  await assert.rejects(
+    publishScreens({
+      cwd,
+      apiUrl,
+      fetchFunction: async (input, request) => {
+        assert.match(String(input), /screen-reviews\//);
+        const body = JSON.parse(String(request?.body));
+        assert.equal(body.previous_revision_id, legacyReview);
+        assert.equal(body.expected_plan_sha256, head);
+        return Response.json(
+          {
+            title: "Conflict",
+            status: 409,
+            code: "screen_review_conflict",
+            detail: "The current review changed.",
+            current_review: null,
+            head_sha256: head,
+          },
+          {
+            status: 409,
+            headers: { "content-type": "application/problem+json" },
+          },
+        );
+      },
+    }),
+    /declined/,
+  );
+  assert(existsSync(path.join(dir, "sketch-review.json")));
+  assert(!existsSync(path.join(dir, "screen-review.json")));
+  assert(!existsSync(path.join(dir, "screen-pending.json")));
+});

@@ -9,6 +9,17 @@ carry no release status. The `v<version>` tag and npm show whether a version is 
 Entries start with the first version prepared after this file was added, and earlier versions have none. The
 repository's [tags](https://github.com/firstdraft/cli/tags) identify the source of each published version.
 
+## 0.13.1
+
+- `screens fetch --review <review-id> --output <new-directory>` retrieves the exact Plan and screen files from
+  a published source-file review. It reconstructs `screens/board.json` for comparison with local work. Fetch
+  requires service API 0.11.1. Other commands keep their accepted API 0.11.x range.
+- After reconciling a previously pushed Plan with the signed-in Head download at
+  `/projects/<project-id>/foundation-plan?download=1`, `plan push --if-match <etag>` submits it against that
+  download's complete, strong ETag. A later concurrent edit still returns 412.
+- The first `screens publish` from a CLI 0.12.x folder recognizes the earlier `.firstdraft/sketch-review.json`
+  receipt when there is no current receipt. The service still checks the previous revision and Plan Head.
+
 ## 0.13.0
 
 - `plan init` writes Plan `firstdraft.foundation-plan/0.25`, which supports the email and slug Fields, and

@@ -36,6 +36,10 @@ export const SERVICE_ROUTES = {
     method: "PUT",
     path: "/v1/projects/{project_id}/screen-reviews/{revision_id}",
   },
+  fetchScreenSource: {
+    method: "GET",
+    path: "/v1/projects/{project_id}/screen-reviews/{revision_id}/source",
+  },
   pushPlan: {
     method: "PUT",
     path: "/v1/projects/{project_id}/foundation-plan",

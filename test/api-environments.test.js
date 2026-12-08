@@ -20,6 +20,7 @@ const SAVED_CUSTOM_TOKEN = "fd_canary-saved-custom-token";
 const REMOTE_COMMANDS = [
   ["project", "start"],
   ["screens", "publish"],
+  ["screens", "fetch", "--review", PROJECT_ID, "--output", "review-copy"],
   ["plan", "push"],
   ["plan", "status"],
   ["plan", "setup"],

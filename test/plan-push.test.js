@@ -36,9 +36,10 @@ const SECOND_ETAG = '"opaque:second-validator"';
 const PLAN_PUSH_HELP = `First Draft CLI
 
 Usage:
-  firstdraft plan push
+  firstdraft plan push [--if-match <etag>]
 
 Options:
+      --if-match <etag>  Push against the exact Head reconciled locally
       --staging  Use staging; reject a different saved origin
   -h, --help     Show help
 
@@ -234,6 +235,76 @@ test("later pushes replay the saved ETag and rotate it opaquely", async (context
   assert.equal(JSON.parse(result.stdout).etag, SECOND_ETAG);
   assert.equal(readState(cwd).foundation_plan_etag, SECOND_ETAG);
   assert.equal(readState(cwd).api_url, API_URL);
+});
+
+test("an explicit strong ETag guards only an already pinned Project and a third edit still conflicts", async (context) => {
+  const cwd = await initializedDirectory(context);
+  const fail = () => assert.fail("unexpected request");
+  for (const value of [
+    "*",
+    'W/"weak"',
+    "unquoted",
+    '"one", "two"',
+    '"value"\r\nOther: request',
+  ]) {
+    const result = await invoke(["plan", "push", "--if-match", value], {
+      cwd,
+      fetchFunction: fail,
+    });
+    assert.equal(JSON.parse(result.stderr).error, "invalid_arguments");
+  }
+  const current = '"reconciled-head"';
+  const argv = ["plan", "push", "--if-match", current];
+  assert.equal(
+    JSON.parse((await invoke(argv, { cwd, fetchFunction: fail })).stderr).error,
+    "invalid_configuration",
+  );
+  await successfulInitialPush(cwd);
+  const before = stateSource(cwd);
+  assert.equal(
+    JSON.parse(
+      (
+        await invoke(argv, {
+          cwd,
+          apiUrl: "https://wrong.test",
+          fetchFunction: fail,
+        })
+      ).stderr,
+    ).error,
+    "invalid_configuration",
+  );
+  /** @type {FetchCall[]} */
+  const calls = [];
+  const problem = {
+    code: "precondition_failed",
+    title: "Precondition Failed",
+    status: 412,
+    detail: "Head changed.",
+  };
+  const stale = await invoke(argv, {
+    cwd,
+    fetchFunction: recordingFetch(problemResponse(problem, 412), calls),
+  });
+  assert.equal(JSON.parse(stale.stderr).status, 412);
+  assert.deepEqual(stateSource(cwd), before);
+  assert.equal(calls.length, 1);
+  const updated = await invoke(argv, {
+    cwd,
+    fetchFunction: recordingFetch(
+      acceptedResponse(planSource(cwd), 200, SECOND_ETAG),
+      calls,
+    ),
+  });
+  assert.equal(updated.status, 0, updated.stderr);
+  for (const call of calls) {
+    assert.equal(new Headers(call.init?.headers).get("if-match"), current);
+    assert.equal(
+      String(call.input),
+      API_URL + "/v1/projects/" + PROJECT_ID + "/foundation-plan",
+    );
+    assert.deepEqual(call.init?.body, planSource(cwd));
+  }
+  assert.equal(readState(cwd).foundation_plan_etag, SECOND_ETAG);
 });
 
 test("a saved origin may be repeated but never changed", async (context) => {
@@ -1378,7 +1449,7 @@ function requestOutcomeUnknownOutput(status) {
   return jsonOutput({
     error: "request_outcome_unknown",
     detail:
-      "The Plan may have been accepted, but the response could not be verified, so local state was not changed. Run the same command once more, with the same options and environment. If First Draft rejects it with status 412, its Plan is no longer the one this folder last pushed: the first push may have landed, or another copy of this Project pushed. If nothing else pushes this Project, start a new one: run 'firstdraft plan init --name <name>' in a new folder, copy this .firstdraft/foundation-plan.json over the new one, and push from there to this folder's origin: the api_url in its .firstdraft/state.json, or, when a first push never saved one, the origin that push used. Use --staging for staging or the same FIRSTDRAFT_API_URL for a custom origin.",
+      "The Plan may have been accepted, but the response could not be verified, so local state was not changed. Run the same command once more, with the same options and environment. If First Draft rejects it with status 412, the create or update precondition no longer matches. The first push may have landed, or another writer may have changed the Head. In a previously pushed folder, reconcile the signed-in Head download at /projects/<project-id>/foundation-plan?download=1 and push with --if-match and its complete ETag. For an initial push that never saved an ETag, start a new Project: run 'firstdraft plan init --name <name>' in a new folder, copy this .firstdraft/foundation-plan.json over the new one, and push from there to this folder's origin: the api_url in its .firstdraft/state.json, or, when a first push never saved one, the origin that push used. Use --staging for staging or the same FIRSTDRAFT_API_URL for a custom origin.",
     ...(status === undefined ? {} : { status }),
   });
 }

@@ -25,7 +25,7 @@ Commands:
   plan         Work with Foundation Plans
   project      Start or reopen a hosted Project
   report       Send a progress or failure report to First Draft
-  screens      Publish a board and its working Foundation Plan
+  screens      Publish a board or fetch a published review’s sources
   start        Check versions, login, and reports before other work
 
 Options:
