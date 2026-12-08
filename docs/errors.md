@@ -211,8 +211,8 @@ come from an older origin without the route. These routes require API 0.11.2.
 A pending `.firstdraft/screen-pending.json` can be replayed with `screens publish`. A folder created with the earlier sketches commands may instead
 hold `.firstdraft/sketch-pending.json` from the retired publication route. Preserve the journal and the working files.
 Read the journal’s `id`, then use `screens fetch --review <that-id> --output <new-directory>` in the original folder.
-A matching retrieved Plan and board establish which sources landed. Check the latest hosted review with `plan setup`
-and the independent Head with `plan fetch`. If the named revision is missing, verify the account, Project and the
+A matching retrieved Plan and board establish which sources landed. Check the latest review with `plan setup` or
+the Plan tab’s **Download JSON** link for a reserved folder, and check the independent Head with `plan fetch`. If the named revision is missing, verify the account, Project and the
 current sources before deciding what remains unpublished. Settle uncertain sources with the owner or support.
 Once the outcome is understood, archive the journal under a fresh private name and continue the reconciliation.
 Both apply and recording a reconciled base require this folder’s pending publication to be resolved.
