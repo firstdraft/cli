@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -13,10 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { run } from "../src/cli.js";
-import {
-  pushPlan,
-  PlanPushStateWriteError,
-} from "../src/commands/plan-push.js";
+
 import { digest } from "../src/screen-sources.js";
 
 const origin = "https://firstdraft.example";
@@ -24,7 +20,7 @@ const project = "01900000-0000-7000-8000-000000000001";
 const oldReview = "01900000-0000-7000-8000-000000000002";
 const newReview = "01900000-0000-7000-8000-000000000003";
 const runId = "01900000-0000-7000-8000-000000000004";
-const dirty = "unpublished résumé\r\n";
+const dirty = '{"application":{"name":"unpublished résumé"}}\r\n';
 const published = digest(dirty);
 const converted = digest("hosted conversion");
 const token = "b".repeat(64);
@@ -62,6 +58,20 @@ const applied = {
   analysis_run_id: runId,
 };
 
+function projectStatus() {
+  return Response.json(
+    {
+      project: { id: project, url: "/projects/" + project },
+      revision: { id: newReview, plan_sha256: converted, has_screens: false },
+      head_sha256: converted,
+      analysis: null,
+      web_theme: {},
+      overrides: null,
+    },
+    { headers: { "FirstDraft-Screen-Source-Files": "1" } },
+  );
+}
+
 /** @param {import("node:test").TestContext} t */
 function folder(t) {
   const cwd = mkdtempSync(path.join(tmpdir(), "fd-migrate-"));
@@ -92,7 +102,7 @@ function folder(t) {
       stderr = "";
     const status = await run({
       cwd,
-      argv: ["plan", ...args],
+      argv: args[0] === "publish" ? ["revision", ...args] : ["plan", ...args],
       apiToken: "test",
       env: {},
       fetchFunction,
@@ -242,24 +252,29 @@ test("recording a reconciled base verifies current sources and independently sup
   assert.equal(fetch.status, 0, fetch.stderr);
 
   // Returning to the identical previously published Plan still supersedes the reconciled base.
-  const push = await f.invoke(
-    ["push", "--if-match", tag(converted)],
-    async (_url, init) => {
-      assert.equal(new Headers(init?.headers).get("if-match"), tag(converted));
-      return Response.json(
-        {
-          project: { id: project, graph_version: 5 },
-          foundation_plan: { format: preview.format, source_sha256: published },
-          diagnostics: [],
+  const push = await f.invoke(["publish"], async (input, init) => {
+    if (init?.method === "GET") return projectStatus();
+    const request = JSON.parse(String(init?.body));
+    assert.equal(request.plan_source, dirty);
+    assert.equal(request.previous_revision_id, newReview);
+    assert.equal(request.expected_plan_sha256, converted);
+    return Response.json(
+      {
+        project: { id: project, url: "/projects/" + project },
+        revision: {
+          id: String(input).split("/").at(-1),
+          plan_sha256: published,
+          has_screens: false,
         },
-        { headers: { ETag: tag(published) } },
-      );
-    },
-  );
+        foundation_plan: { source_sha256: published },
+      },
+      { headers: { etag: tag(published) } },
+    );
+  });
   assert.equal(push.status, 0, push.stderr);
   const after = await f.invoke(["migrate"], async () => Response.json(newer));
   assert.equal(after.body.local_base.plan_etag, tag(published));
-  assert.equal(after.body.local_base.review_id, newReview);
+  assert.equal(after.body.local_base.review_id, push.body.revision.id);
   const latest = "01900000-0000-7000-8000-000000000005";
   writeFileSync(
     path.join(f.dir, "screen-review.json"),
@@ -275,52 +290,50 @@ test("recording a reconciled base verifies current sources and independently sup
   );
 });
 
-test("the accepted Plan base survives failure while replacing the publication state", async (t) => {
+test("replay completes an accepted Revision after a local receipt write failure", async (t) => {
   const f = folder(t);
   const result = await f.invoke(
     ["migrate", "--record-base", tag(converted), "--review", newReview],
     async () => Response.json(current),
   );
   assert.equal(result.status, 0, result.stderr);
-  const bytes = "new edit";
+  const bytes = '{"application":{"name":"new edit"}}';
   const sha = digest(bytes);
   writeFileSync(path.join(f.dir, "foundation-plan.json"), bytes);
-  await assert.rejects(
-    pushPlan({
-      cwd: f.cwd,
-      ifMatch: tag(converted),
-      fileSystem: {
-        lstatSync,
-        readFileSync,
-        writeFileSync,
-        renameSync: () => {
-          throw Object.assign(
-            new Error("simulated interrupted state replacement"),
-            { code: "EACCES" },
-          );
+  const archive = path.join(f.dir, "screen-reviews");
+  writeFileSync(archive, "do not overwrite");
+  const response = /** @param {unknown} input */ (input) =>
+    Response.json(
+      {
+        project: { id: project, url: "/projects/" + project },
+        revision: {
+          id: String(input).split("/").at(-1),
+          plan_sha256: sha,
+          has_screens: false,
         },
+        foundation_plan: { source_sha256: sha },
       },
-      fetchFunction: async () =>
-        Response.json(
-          {
-            project: { id: project, graph_version: 5 },
-            foundation_plan: { format: preview.format, source_sha256: sha },
-            diagnostics: [],
-          },
-          { headers: { ETag: tag(sha) } },
-        ),
-    }),
-    PlanPushStateWriteError,
+      { headers: { etag: tag(sha) } },
+    );
+  const failed = await f.invoke(["publish"], async (input, init) =>
+    init?.method === "GET" ? projectStatus() : response(input),
   );
-  assert.equal(
-    readFileSync(path.join(f.dir, "state.json"), "utf8"),
-    JSON.stringify(f.state),
+  assert.equal(failed.body.error, "revision_failed");
+  const pending = JSON.parse(
+    readFileSync(path.join(f.dir, "screen-pending.json"), "utf8"),
   );
+  assert.equal(readFileSync(archive, "utf8"), "do not overwrite");
+  rmSync(archive);
+  const recovered = await f.invoke(["publish"], async (input) =>
+    response(input),
+  );
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(recovered.body.revision.id, pending.id);
   const next = await f.invoke(["migrate"], async () =>
     Response.json({ ...current, head_sha256: sha, head_etag: tag(sha) }),
   );
   assert.equal(next.body.local_base.plan_etag, tag(sha));
-  assert.equal(next.body.local_base.review_id, newReview);
+  assert.equal(next.body.local_base.review_id, pending.id);
 });
 
 test("a reserved Project can read what another session published without guessing the folder's Plan base", async (t) => {

@@ -43,7 +43,7 @@ async function invoke(cwd, flags, fetchFunction) {
   let stderr = "";
   const status = await run({
     cwd,
-    argv: ["plan", "setup", ...flags],
+    argv: ["revision", "setup", ...flags],
     apiUrl: origin,
     apiToken: "test-token",
     env: {},

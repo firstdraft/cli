@@ -53,7 +53,7 @@ export function readPlanState({ cwd, fileSystem = DEFAULT_FILE_SYSTEM }) {
 }
 
 /**
- * The Project and API origin that a successful plan push pinned, read from
+ * The Project and API origin that a successful revision publish pinned, read from
  * the Project's directory or, in an application that adopted the current
  * directory, from the planning state archived at .firstdraft/design.
  *
@@ -71,7 +71,7 @@ export function readPinnedProject({ cwd, fileSystem, allowReserved = false }) {
       !(allowReserved && state.reserved))
   ) {
     throw new PlanStateNotPushedError(
-      "The local Foundation Plan has not been pushed.",
+      "The local Foundation Plan has not been published.",
     );
   }
 
@@ -536,4 +536,23 @@ export async function withPlanStateLock(directory, update) {
   } finally {
     rmdirSync(transaction);
   }
+}
+
+export const DEFAULT_API_URL = "https://firstdraft.com";
+
+/** @param {string | undefined} configured @param {string | undefined} stored */
+export function resolveApiUrl(configured, stored) {
+  const configuredOrigin =
+    configured === undefined ? undefined : normalizeApiUrl(configured);
+  if (
+    stored !== undefined &&
+    configuredOrigin !== undefined &&
+    stored !== configuredOrigin
+  ) {
+    throw new PlanStateConfigurationError(
+      "The configured API URL does not match local state.",
+    );
+  }
+
+  return stored ?? configuredOrigin ?? DEFAULT_API_URL;
 }

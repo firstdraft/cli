@@ -134,8 +134,10 @@ try {
 
   for (const args of [
     ["project", "start"],
-    ["screens", "publish"],
-    ["screens", "fetch"],
+    ["project", "status"],
+    ["plan", "check"],
+    ["revision", "publish"],
+    ["revision", "fetch"],
   ]) {
     assertHandledFailure(
       spawnPackedCli([...args, "--unknown"], installationDirectory),
@@ -232,20 +234,13 @@ try {
       "Could not initialize .firstdraft. The directory may be incomplete; no existing files were overwritten.",
   });
 
-  const invalidPush = spawnPackedCli(
-    ["plan", "push", "--canary-secret-option"],
+  const localPublish = spawnPackedCli(
+    ["revision", "publish"],
     installationDirectory,
   );
-  assertHandledFailure(invalidPush, 2, {
-    error: "invalid_arguments",
-    detail: "Invalid arguments. Run 'firstdraft plan push --help' for usage.",
-  });
-
-  const localPush = spawnPackedCli(["plan", "push"], installationDirectory);
-  assertHandledFailure(localPush, 1, {
-    error: "local_input_unreadable",
-    detail:
-      "Could not read the local First Draft Plan or state. No network request was made. Preserve the local files for manual recovery.",
+  assertHandledFailure(localPublish, 1, {
+    error: "revision_failed",
+    detail: "The local First Draft directory could not be read.",
   });
 
   for (const group of ["fetch", "migrate"]) {
@@ -263,24 +258,29 @@ try {
   }
 
   const invalidStatus = spawnPackedCli(
-    ["plan", "status", "--canary-secret-option"],
+    ["revision", "status", "--canary-secret-option"],
     installationDirectory,
   );
   assertHandledFailure(invalidStatus, 2, {
     error: "invalid_arguments",
-    detail: "Invalid arguments. Run 'firstdraft plan status --help' for usage.",
+    detail:
+      "Invalid arguments. Run 'firstdraft revision status --help' for usage.",
   });
 
   const invalidSetup = spawnPackedCli(
-    ["plan", "setup", "--revision", "invalid"],
+    ["revision", "setup", "--revision", "invalid"],
     installationDirectory,
   );
   assertHandledFailure(invalidSetup, 2, {
     error: "invalid_arguments",
-    detail: "Invalid arguments. Run 'firstdraft plan setup --help' for usage.",
+    detail:
+      "Invalid arguments. Run 'firstdraft revision setup --help' for usage.",
   });
 
-  const localStatus = spawnPackedCli(["plan", "status"], installationDirectory);
+  const localStatus = spawnPackedCli(
+    ["revision", "status"],
+    installationDirectory,
+  );
   assertHandledFailure(localStatus, 1, {
     error: "local_input_unreadable",
     detail:
@@ -288,13 +288,12 @@ try {
   });
 
   const invalidCompile = spawnPackedCli(
-    ["plan", "compile", "--canary-secret-option"],
+    ["compile", "--canary-secret-option"],
     installationDirectory,
   );
   assertHandledFailure(invalidCompile, 2, {
     error: "invalid_arguments",
-    detail:
-      "Invalid arguments. Run 'firstdraft plan compile --help' for usage.",
+    detail: "Invalid arguments. Run 'firstdraft compile --help' for usage.",
   });
 
   const removedPublish = spawnPackedCli(
@@ -585,12 +584,12 @@ function exercisePackedEnvironmentSelection(temporaryDirectory) {
   );
   assert.equal(initialized.status, 0);
 
-  const missing = spawnPackedCli(["--staging", "plan", "push"], cwd);
+  const missing = spawnPackedCli(["--staging", "revision", "publish"], cwd);
   assert.equal(missing.status, 1);
   assert.equal(JSON.parse(missing.stderr).error, "authentication_required");
   assert.match(missing.stderr, /FIRSTDRAFT_STAGING_API_TOKEN/);
 
-  const conflict = spawnPackedCli(["plan", "push", "--staging"], cwd, {
+  const conflict = spawnPackedCli(["revision", "publish", "--staging"], cwd, {
     FIRSTDRAFT_API_URL: "http://127.0.0.1:1",
     FIRSTDRAFT_STAGING_API_TOKEN: "canary-staging-token",
   });
@@ -604,7 +603,7 @@ function exercisePackedEnvironmentSelection(temporaryDirectory) {
   state.api_url = "https://staging.firstdraft.com";
   state.foundation_plan_etag = '"retained-staging-head"';
   writeFileSync(statePath, `${JSON.stringify(state)}\n`);
-  const retained = spawnPackedCli(["plan", "status"], cwd);
+  const retained = spawnPackedCli(["revision", "status"], cwd);
   assert.equal(retained.status, 1);
   assert.equal(JSON.parse(retained.stderr).error, "authentication_required");
   assert.match(retained.stderr, /FIRSTDRAFT_STAGING_API_TOKEN/);
@@ -615,15 +614,7 @@ async function exercisePackedCompilation(projectDirectory) {
   const projectId = "01900000-0000-7000-8000-000000000901";
   const compilationId = "01900000-0000-7000-8000-000000000902";
   const analysisId = "01900000-0000-7000-8000-000000000903";
-  const revisionId = "01900000-0000-7000-8000-000000000904";
-  const compile = [
-    "plan",
-    "compile",
-    "--revision",
-    revisionId,
-    "--analysis",
-    analysisId,
-  ];
+  let revisionId = "";
   const plan = readFileSync(
     path.join(projectDirectory, ".firstdraft", "foundation-plan.json"),
   );
@@ -835,6 +826,7 @@ async function exercisePackedCompilation(projectDirectory) {
   };
   const seen = {
     publications: 0,
+    projectReads: 0,
     analysis: false,
     compilationStarts: 0,
     status: false,
@@ -847,26 +839,101 @@ async function exercisePackedCompilation(projectDirectory) {
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const requestBody = Buffer.concat(chunks);
     assert.equal(request.headers.authorization, `Bearer ${apiToken}`);
+    const project = { id: projectId, url: "/projects/" + projectId };
     if (
-      request.method === "PUT" &&
-      request.url === `/v1/projects/${projectId}/foundation-plan`
+      request.method === "POST" &&
+      request.url === `/v1/projects/${projectId}/foundation-plan/check`
     ) {
       assert.deepEqual(requestBody, plan);
-      assert.equal(request.headers["if-match"], `"sha256:${headSha256}"`);
+      respondJson(response, 200, {
+        project: { id: projectId },
+        check: {
+          status: "valid",
+          source_sha256: headSha256,
+          diagnostics: [],
+          gap_set: gapSet,
+          gap_set_sha256: analysis.analysis.gap_set_sha256,
+        },
+      });
+      return;
+    }
+    if (
+      request.method === "PUT" &&
+      request.url?.startsWith(`/v1/projects/${projectId}/revisions/`)
+    ) {
+      revisionId = request.url.split("/").at(-1) ?? "";
+      assert.match(revisionId, /^[a-f0-9-]{36}$/);
+      assert.equal(
+        request.headers["content-type"],
+        "application/vnd.firstdraft.revision+json",
+      );
+      assert.deepEqual(JSON.parse(requestBody.toString()), {
+        plan_source: plan.toString(),
+        expected_plan_sha256: null,
+        previous_revision_id: null,
+        manifest: null,
+      });
+      analysis.project.revision.id = revisionId;
+      compilation.compilation.revision_id = revisionId;
+      cancelled.compilation.revision_id = revisionId;
       seen.publications += 1;
+      respondJson(
+        response,
+        201,
+        {
+          project,
+          revision: {
+            id: revisionId,
+            has_screens: false,
+            plan_sha256: headSha256,
+          },
+          foundation_plan: { source_sha256: headSha256 },
+        },
+        { ETag: `"sha256:${headSha256}"` },
+      );
+      return;
+    }
+    if (
+      request.method === "GET" &&
+      request.url === `/v1/projects/${projectId}`
+    ) {
+      seen.projectReads += 1;
       respondJson(
         response,
         200,
         {
-          project: { id: projectId, graph_version: 1 },
-          foundation_plan: {
-            format: planFormat,
-            source_sha256: headSha256,
-          },
-          diagnostics: [],
+          project,
+          revision: revisionId
+            ? {
+                id: revisionId,
+                plan_sha256: headSha256,
+                has_screens: false,
+              }
+            : null,
+          head_sha256: revisionId ? headSha256 : null,
+          analysis: revisionId ? { id: analysisId, status: "valid" } : null,
+          web_theme: {},
+          overrides: null,
         },
-        { ETag: `"sha256:${headSha256}"` },
+        { "FirstDraft-Screen-Source-Files": "1" },
       );
+      return;
+    }
+    if (
+      request.method === "GET" &&
+      request.url === `/v1/projects/${projectId}/revisions/${revisionId}/source`
+    ) {
+      respondJson(response, 200, {
+        project: { id: projectId },
+        revision: {
+          id: revisionId,
+          plan_sha256: headSha256,
+          has_screens: false,
+        },
+        plan_source: plan.toString(),
+        manifest: null,
+        decisions: null,
+      });
       return;
     }
     if (
@@ -886,6 +953,10 @@ async function exercisePackedCompilation(projectDirectory) {
       assert.equal(request.headers["firstdraft-revision"], revisionId);
       assert.equal(request.headers["firstdraft-analysis-run"], analysisId);
       assert.equal(request.headers["firstdraft-screen-revision"], undefined);
+      assert.match(
+        String(request.headers["firstdraft-request-id"]),
+        /^[a-f0-9-]{36}$/,
+      );
       seen.compilationStarts += 1;
       respondJson(response, 202, compilation, { Location: statusPath });
       return;
@@ -985,7 +1056,7 @@ async function exercisePackedCompilation(projectDirectory) {
           format: "firstdraft.cli-state/1",
           project_id: projectId,
           api_url: apiUrl,
-          foundation_plan_etag: `"sha256:${headSha256}"`,
+          reserved: true,
         },
         null,
         2,
@@ -993,13 +1064,43 @@ async function exercisePackedCompilation(projectDirectory) {
       { mode: 0o600 },
     );
 
+    const checked = await spawnPackedCliAsync(
+      ["plan", "check"],
+      projectDirectory,
+    );
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.equal(JSON.parse(checked.stdout).check.status, "valid");
     const pushed = await spawnPackedCliAsync(
-      ["plan", "push"],
+      ["revision", "publish"],
       projectDirectory,
     );
     assert.equal(pushed.status, 0, pushed.stderr);
+    assert.equal(JSON.parse(pushed.stdout).revision.id, revisionId);
+    const compile = [
+      "compile",
+      "--revision",
+      revisionId,
+      "--analysis",
+      analysisId,
+    ];
+    const projectStatus = await spawnPackedCliAsync(
+      ["project", "status"],
+      projectDirectory,
+    );
+    assert.equal(projectStatus.status, 0, projectStatus.stderr);
+    assert.equal(JSON.parse(projectStatus.stdout).revision.id, revisionId);
+    const snapshot = path.join(temporaryDirectory, "fetched");
+    const fetched = await spawnPackedCliAsync(
+      ["revision", "fetch", "--revision", revisionId, "--output", snapshot],
+      projectDirectory,
+    );
+    assert.equal(fetched.status, 0, fetched.stderr);
+    assert.deepEqual(
+      readFileSync(path.join(snapshot, ".firstdraft", "foundation-plan.json")),
+      plan,
+    );
     const reviewed = await spawnPackedCliAsync(
-      ["plan", "status", "--wait"],
+      ["revision", "status", "--wait"],
       projectDirectory,
     );
     assert.equal(reviewed.status, 0, reviewed.stderr);
@@ -1187,6 +1288,7 @@ First Draft: Application compiled.
 
     assert.deepEqual(seen, {
       publications: 1,
+      projectReads: 2,
       analysis: true,
       compilationStarts: expectedCompilationStarts,
       status: true,

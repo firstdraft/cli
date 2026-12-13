@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { reviewedSources } from "../src/commands/revision-publish.js";
 import { run } from "../src/cli.js";
 import { digest, loadSources } from "../src/screen-sources.js";
 import { generateUuidV7 } from "../src/uuid-v7.js";
@@ -43,7 +44,8 @@ function source() {
   const plan_subjects = [project];
   return {
     project: { id: project },
-    review: { id: review, plan_sha256 },
+    revision: { id: review, plan_sha256, has_screens: true },
+    decisions: null,
     plan_source: plan,
     manifest: {
       version: 4,
@@ -87,7 +89,7 @@ async function invoke(
   let stdout = "",
     stderr = "";
   const status = await run({
-    argv: ["screens", "fetch", ...flags],
+    argv: ["revision", "fetch", ...flags],
     cwd,
     stdout: { write: (s) => (stdout += s) },
     stderr: { write: (s) => (stderr += s) },
@@ -96,20 +98,20 @@ async function invoke(
   });
   return { status, stdout, stderr };
 }
-const flags = ["--review", review, "--output", "copy"];
+const flags = ["--revision", review, "--output", "copy"];
 
 test("fetch needs a review and output, lists its usage and protects the pinned Project", async (t) => {
   const cwd = folder(t);
   assert.match(
     (await invoke(cwd, ["--help"])).stdout,
-    /fetch --review <review-id> --output <new-directory>/,
+    /fetch --revision <uuid> --output <new-directory>/,
   );
   for (const invalid of [
     [],
     ["--output", "copy"],
-    ["--review", review],
-    ["--review", "../wrong", "--output", "copy"],
-    [...flags, "--review", review],
+    ["--revision", review],
+    ["--revision", "../wrong", "--output", "copy"],
+    [...flags, "--revision", review],
     [...flags, "--after", "none"],
     [...flags, "--output", "copy"],
     [...flags, "positional"],
@@ -150,17 +152,13 @@ test("fetch needs a review and output, lists its usage and protects the pinned P
   for (const output of protectedOutputs) {
     const rejected = await invoke(
       cwd,
-      ["--review", review, "--output", output],
+      ["--revision", review, "--output", output],
       async () => {
         requests++;
         return Response.json(source());
       },
     );
-    assert.equal(
-      JSON.parse(rejected.stderr).error,
-      "screen_review_failed",
-      output,
-    );
+    assert.equal(JSON.parse(rejected.stderr).error, "revision_failed", output);
   }
   assert.equal(requests, 0);
 });
@@ -183,12 +181,7 @@ test("a pinned fetch reconstructs a usable board and preserves every submitted b
   const result = await invoke(cwd, flags, async (url, request) => {
     assert.equal(
       String(url),
-      origin +
-        "/v1/projects/" +
-        project +
-        "/screen-reviews/" +
-        review +
-        "/source",
+      origin + "/v1/projects/" + project + "/revisions/" + review + "/source",
     );
     assert.equal(request?.method, "GET");
     assert.equal(request?.redirect, "error");
@@ -202,7 +195,7 @@ test("a pinned fetch reconstructs a usable board and preserves every submitted b
   const target = path.join(realpathSync.native(cwd), "copy");
   assert.deepEqual(JSON.parse(result.stdout), {
     project: body.project,
-    review: body.review,
+    revision: body.revision,
     output: { path: target, source_file_count: 2, board_reconstructed: true },
   });
   assert.deepEqual(
@@ -210,8 +203,12 @@ test("a pinned fetch reconstructs a usable board and preserves every submitted b
     Buffer.from(plan),
   );
   assert.deepEqual(readdirSync(path.join(target, ".firstdraft")), [
+    ".gitignore",
     "foundation-plan.json",
+    "screen-review.json",
+    "state.json",
   ]);
+  assert.equal(reviewedSources(target, review, true).planSha256, digest(plan));
   const { files, board } = loadSources(target, true);
   assert.deepEqual(board.assets, ["unused/photo.png"]);
   assert.deepEqual(board.screens, [
@@ -241,7 +238,7 @@ test("a refused or unverified response produces no partial destination", async (
   /** @type {Array<(b:ReturnType<typeof source>)=>unknown>} */
   const changes = [
     (b) => (b.project.id = review),
-    (b) => (b.review.id = project),
+    (b) => (b.revision.id = project),
     (b) => (b.plan_source += " "),
     (b) => (b.manifest.plan_sha256 = "a".repeat(64)),
     (b) => (b.manifest.version = 3),
@@ -269,7 +266,7 @@ test("a refused or unverified response produces no partial destination", async (
     change(body);
     const result = await invoke(cwd, flags, async () => Response.json(body));
     assert.equal(result.status, 1, change.toString());
-    assert.equal(JSON.parse(result.stderr).error, "screen_review_failed");
+    assert.equal(JSON.parse(result.stderr).error, "revision_failed");
     assert.deepEqual(readdirSync(cwd), [".firstdraft"]);
   }
   const failure = {
@@ -338,7 +335,7 @@ test("fetch preserves unusual accepted names wherever the output volume can repr
       name.replace(/[^a-zA-Z0-9]/g, "-");
     const result = await invoke(
       cwd,
-      ["--review", review, "--output", output],
+      ["--revision", review, "--output", output],
       async () => Response.json(body),
     );
     if (accepted) {
@@ -361,7 +358,7 @@ test("concurrent output cannot overwrite another fetch, empty directory, or unre
     const output = path.join(cwd, occupied);
     const result = await invoke(
       cwd,
-      ["--review", review, "--output", occupied],
+      ["--revision", review, "--output", occupied],
       async () => {
         mkdirSync(output);
         if (occupied === "nonempty")
@@ -386,4 +383,42 @@ test("concurrent output cannot overwrite another fetch, empty directory, or unre
     "empty",
     "nonempty",
   ]);
+});
+
+test("a Plan-only Revision restores optional Decisions without inventing Screens or overwriting the working Plan", async (t) => {
+  const cwd = folder(t);
+  const decisions = {
+    reports: [],
+    highlights: [{ question: "Which of these records should be visible?" }],
+  };
+  const revision = {
+    id: review,
+    plan_sha256: digest(plan),
+    has_screens: false,
+  };
+  const result = await invoke(cwd, flags, async () =>
+    Response.json({
+      project: { id: project },
+      revision,
+      manifest: null,
+      plan_source: plan,
+      decisions,
+    }),
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const local = path.join(cwd, "copy", ".firstdraft");
+  assert.deepEqual(
+    JSON.parse(readFileSync(path.join(local, "decisions.json"), "utf8")),
+    decisions,
+  );
+  assert.equal(
+    JSON.parse(readFileSync(path.join(local, "screen-review.json"), "utf8")).id,
+    review,
+  );
+  assert.equal(
+    readFileSync(path.join(local, "foundation-plan.json"), "utf8"),
+    plan,
+  );
+  assert(!existsSync(path.join(cwd, "copy", "screens")));
+  assert(!existsSync(path.join(cwd, ".firstdraft", "foundation-plan.json")));
 });

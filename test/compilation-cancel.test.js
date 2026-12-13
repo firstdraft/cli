@@ -35,7 +35,7 @@ Environment:
 The command asks First Draft once to cancel a queued or running Compilation of
 the local Project and prints the cancelled Compilation. Cancelling it again
 prints the same result; a succeeded or failed Compilation is not changed.
-Once cancelled, it no longer blocks plan push or plan compile.
+Once cancelled, it no longer blocks revision publish or compile.
 `;
 
 test("compilation cancel help is printed on stdout and listed in its group", async () => {

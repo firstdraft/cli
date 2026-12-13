@@ -29,8 +29,7 @@ import {
   requestDeviceToken,
   startLoopbackServer,
 } from "../oauth.js";
-import { normalizeApiUrl } from "../plan-state.js";
-import { DEFAULT_API_URL } from "./plan-push.js";
+import { normalizeApiUrl, DEFAULT_API_URL } from "../plan-state.js";
 
 /** How long `login --finish` keeps asking before it says it is still waiting. */
 export const FINISH_WAIT_MS = 15_000;

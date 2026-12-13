@@ -2,36 +2,39 @@ import { applyEdits, modify } from "jsonc-parser";
 import { isDeepStrictEqual } from "node:util";
 import {
   SERVICE_ROUTES,
+  responseMediaType,
   isProblemBody,
   problemProjection,
   readResponseBody,
   sendRequest,
   serviceEndpoint,
 } from "./api-response.js";
+import { readPlanState, resolveApiUrl, isUuidV7 } from "./plan-state.js";
+import { isPlanDigest } from "./plan-migration-state.js";
 import { ScreenError } from "./screen-sources.js";
 
 /** @param {any} value */
 const record = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** @param {string} source @param {string} origin @param {string} project_id @param {typeof fetch} fetchFunction @param {()=>void} [throwIfStopped] @returns {Promise<{source:string}>} */
-export async function publicationTheme(
-  source,
-  origin,
-  project_id,
+/** @param {{cwd:string,apiUrl?:string,fetchFunction:typeof fetch,throwIfStopped?:()=>void}} options */
+export async function projectStatus({
+  cwd,
+  apiUrl,
   fetchFunction,
   throwIfStopped,
-) {
-  let plan;
-  try {
-    plan = JSON.parse(source);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    throw new ScreenError(
-      "The working Foundation Plan must contain valid JSON.",
-    );
-  }
-  const authored = plan?.application?.appearance?.web_theme;
+}) {
+  const state = readPlanState({ cwd });
+  return readProject(
+    resolveApiUrl(apiUrl, state.api_url),
+    state.project_id,
+    fetchFunction,
+    throwIfStopped,
+  );
+}
+
+/** @param {string} origin @param {string} project_id @param {typeof fetch} fetchFunction @param {()=>void} [throwIfStopped] */
+async function readProject(origin, project_id, fetchFunction, throwIfStopped) {
   const headers = {
     Accept: "application/json",
     "Content-Type": "application/json",
@@ -43,7 +46,7 @@ export async function publicationTheme(
   };
   const get = await sendRequest(
     fetchFunction,
-    serviceEndpoint(SERVICE_ROUTES.readReviewTheme, origin, { project_id }),
+    serviceEndpoint(SERVICE_ROUTES.readProject, origin, { project_id }),
     options,
   );
   throwIfStopped?.();
@@ -67,17 +70,82 @@ export async function publicationTheme(
     );
   if (get.status !== 200)
     throw new ScreenError(
-      "First Draft could not read the selected review theme.",
+      "First Draft could not read the Project.",
       get.status,
       isProblemBody(get, descriptor)
         ? problemProjection(descriptor)
         : undefined,
     );
+
+  const url = new URL("/projects/" + project_id, origin).href;
+  const revision = descriptor?.revision;
+  const analysis = descriptor?.analysis;
   if (
-    !record(descriptor) ||
+    responseMediaType(get) !== "application/json" ||
+    descriptor?.project?.id !== project_id ||
+    ![url, "/projects/" + project_id].includes(descriptor.project.url) ||
+    !(
+      revision === null ||
+      (isUuidV7(revision?.id) &&
+        isPlanDigest(revision.plan_sha256) &&
+        typeof revision.has_screens === "boolean")
+    ) ||
+    !(
+      descriptor.head_sha256 === null || isPlanDigest(descriptor.head_sha256)
+    ) ||
+    !(
+      analysis === null ||
+      (isUuidV7(analysis?.id) &&
+        [
+          "processing",
+          "valid",
+          "issues_found",
+          "analysis_failed",
+          "superseded",
+        ].includes(analysis.status))
+    ) ||
+    !record(descriptor.web_theme) ||
     !(descriptor.overrides === null || record(descriptor.overrides))
   )
-    throw new ScreenError("Unexpected review theme response.");
+    throw new ScreenError("Unexpected Project status response.");
+  return {
+    project: { id: project_id, url },
+    revision: revision && {
+      id: revision.id,
+      plan_sha256: revision.plan_sha256,
+      has_screens: revision.has_screens,
+    },
+    head_sha256: descriptor.head_sha256,
+    analysis: analysis && { id: analysis.id, status: analysis.status },
+    web_theme: descriptor.web_theme,
+    overrides: descriptor.overrides,
+  };
+}
+
+/** @param {string} source @param {string} origin @param {string} project_id @param {typeof fetch} fetchFunction @param {()=>void} [throwIfStopped] @returns {Promise<{source:string}>} */
+export async function publicationTheme(
+  source,
+  origin,
+  project_id,
+  fetchFunction,
+  throwIfStopped,
+) {
+  let plan;
+  try {
+    plan = JSON.parse(source);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new ScreenError(
+      "The working Foundation Plan must contain valid JSON.",
+    );
+  }
+  const authored = plan?.application?.appearance?.web_theme;
+  const descriptor = await readProject(
+    origin,
+    project_id,
+    fetchFunction,
+    throwIfStopped,
+  );
   if (descriptor.overrides === null) return { source };
   if (
     !record(plan?.application) ||

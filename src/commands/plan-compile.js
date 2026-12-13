@@ -1,5 +1,5 @@
-import { readPlanState } from "../plan-state.js";
-import { reviewedSources } from "./screens.js";
+import { readPlanState, resolveApiUrl } from "../plan-state.js";
+import { reviewedSources } from "./revision-publish.js";
 import {
   compileAndDownload,
   CompilationLocalStateError,
@@ -13,7 +13,6 @@ import {
   FirstDraftNetworkError,
   FirstDraftProtocolError,
 } from "../api-response.js";
-import { resolveApiUrl } from "./plan-push.js";
 import {
   PlanStatusChangedError,
   PlanStatusNotPushedError,
@@ -107,6 +106,7 @@ export async function compilePlanToDirectory({
     try {
       status = await readStatus({
         cwd,
+        revision,
         fetchFunction,
         fileSystem,
         createRequestSignal,

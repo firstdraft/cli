@@ -11,10 +11,20 @@ repository's [tags](https://github.com/firstdraft/cli/tags) identify the source 
 
 ## 0.14.0
 
+- Use `revision publish` for every Project. This replaces `plan push` and `screens publish`. Include `--screens`
+  or `--decisions` when sending those files. A pending theme applies even without Screens.
+  Recover a pinned snapshot with `revision fetch --revision <uuid> --output <directory>`.
+  `project status` reads the latest Project without adopting it as a local base.
+- Handle `project_failed` for Project start or status, `plan_check_failed` for private checks and `revision_failed`
+  for publication or fetch. A damaged Compile request file reports `local_input_unreadable`.
+- `plan check` gets private diagnostics without publishing. `revision status` and `revision setup` replace
+  `plan status` and `plan setup`. Use the top-level `compile` in place of `plan compile`.
+- The CLI saves a request ID for an unconfirmed Compile. Retry the same pair from the same folder. After a
+  verified start, use the retained Compilation ID.
 - Every Compile now requires the exact approved Project Revision and Analysis, including Plan-only Projects.
-  Publish with `plan push` or `screens publish`, then run `plan status --wait`. Show the owner
+  Publish with `revision publish`, then run `revision status --wait`. Show the owner
   `project.revision.id` and `analysis.id` with the work to approve. Pass both to
-  `plan compile --revision <uuid> --analysis <uuid>`. Compile no longer pushes the Plan. If either ID
+  `compile --revision <uuid> --analysis <uuid>`. Compile no longer pushes the Plan. If either ID
   changes, review the new pair before starting work.
 - `project.revision` is null when no published review matches the current Analysis. A matching Revision
   includes `has_screens`. The CLI verifies the selected local sources when this is true.

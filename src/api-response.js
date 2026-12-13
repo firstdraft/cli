@@ -28,17 +28,17 @@ export class FirstDraftProtocolError extends Error {
  */
 export const SERVICE_ROUTES = {
   startProject: { method: "PUT", path: "/v1/projects/{project_id}" },
-  readReviewTheme: {
+  readProject: {
     method: "GET",
-    path: "/v1/projects/{project_id}/review-theme",
+    path: "/v1/projects/{project_id}",
   },
-  publishScreens: {
+  publishRevision: {
     method: "PUT",
-    path: "/v1/projects/{project_id}/screen-reviews/{revision_id}",
+    path: "/v1/projects/{project_id}/revisions/{revision_id}",
   },
-  fetchScreenSource: {
+  fetchRevisionSource: {
     method: "GET",
-    path: "/v1/projects/{project_id}/screen-reviews/{revision_id}/source",
+    path: "/v1/projects/{project_id}/revisions/{revision_id}/source",
   },
   fetchPlanSource: {
     method: "GET",
@@ -52,9 +52,9 @@ export const SERVICE_ROUTES = {
     method: "POST",
     path: "/v1/projects/{project_id}/foundation-plan/migration",
   },
-  pushPlan: {
-    method: "PUT",
-    path: "/v1/projects/{project_id}/foundation-plan",
+  checkPlan: {
+    method: "POST",
+    path: "/v1/projects/{project_id}/foundation-plan/check",
   },
   readAnalysis: {
     method: "GET",
@@ -262,6 +262,9 @@ export function reviewConflict(response, body) {
     current_review: review && {
       ...(validGraphVersion(review.graph_version)
         ? { graph_version: review.graph_version }
+        : {}),
+      ...(typeof review.has_screens === "boolean"
+        ? { has_screens: review.has_screens }
         : {}),
       id: review.id,
       plan_sha256: review.plan_sha256,

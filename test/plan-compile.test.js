@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   statSync,
@@ -22,13 +23,13 @@ import {
   RAILS_TARGET_PROFILE,
 } from "../src/compilation-artifact.js";
 import { ROOT_TRANSACTION_NAME } from "../src/root-output.js";
+import { loadSources, sourceManifest } from "../src/screen-sources.js";
 
 const PROJECT_ID = "01900000-0000-7000-8000-000000002001";
 const ANALYSIS_ID = "01900000-0000-7000-8000-000000002002";
 const STALE_ANALYSIS_ID = "01900000-0000-7000-8000-000000002005";
 const REVISION_ID = "01900000-0000-7000-8000-000000002011";
 const COMPILE = [
-  "plan",
   "compile",
   "--revision",
   REVISION_ID,
@@ -52,7 +53,7 @@ const TARGET = { id: "rails", profile: RAILS_TARGET_PROFILE };
 const PLAN_COMPILE_HELP = `First Draft CLI
 
 Usage:
-  firstdraft plan compile --revision <uuid> --analysis <uuid> [--output <absent-directory|.>]
+  firstdraft compile --revision <uuid> --analysis <uuid> [--output <absent-directory|.>]
 
 Options:
       --revision <uuid>              Approved Project Revision ID
@@ -66,7 +67,7 @@ Environment:
   FIRSTDRAFT_STAGING_API_TOKEN  Authenticate staging.firstdraft.com
   FIRSTDRAFT_API_URL            Must match the saved API origin when set
 
-Publish first with plan push or screens publish. Run plan status --wait.
+Publish first with revision publish. Run revision status --wait.
 Show the owner project.revision.id and analysis.id with the reviewed work.
 After approval, pass those exact IDs, including for a Plan without Screens.
 Compile checks the local Plan and any selected Screens. It never publishes
@@ -127,7 +128,7 @@ test("staging compilation keeps its own credential through analysis, start, and 
   assert.doesNotMatch(result.stdout + result.stderr, /canary/);
 });
 
-test("plan compile --output pins both IDs without publishing in the HTTP journey", async (context) => {
+test("compile --output pins both IDs without publishing in the HTTP journey", async (context) => {
   /** @type {{method: string | undefined, url: string | undefined, headers: import("node:http").IncomingHttpHeaders, body: Buffer}[]} */
   const requests = [];
   const artifact = directArtifactFixture();
@@ -240,7 +241,7 @@ test("plan compile --output pins both IDs without publishing in the HTTP journey
   );
 });
 
-test("plan compile --output checks a valid analysis before compiling", async (context) => {
+test("compile --output checks a valid analysis before compiling", async (context) => {
   const cwd = localDirectory(context, PLAN_SOURCE, {
     api_url: "https://api.example.test",
     foundation_plan_etag: ETAG,
@@ -324,7 +325,7 @@ test("a Compilation record that cannot be written leaves the result and says so"
   );
 });
 
-test("plan compile root output locks before checking status and releases after invalid analysis", async (context) => {
+test("compile root output locks before checking status and releases after invalid analysis", async (context) => {
   if (process.platform === "win32") return context.skip();
   const cwd = localDirectory(context, PLAN_SOURCE, {
     api_url: "https://api.example.test",
@@ -354,7 +355,7 @@ test("plan compile root output locks before checking status and releases after i
 });
 
 for (const outputArgs of [[], ["--output", "."]]) {
-  test(`plan compile ${outputArgs.join(" ")} materializes root output`, async (context) => {
+  test(`compile ${outputArgs.join(" ")} materializes root output`, async (context) => {
     if (process.platform === "win32") return context.skip();
     const cwd = localDirectory(context, PLAN_SOURCE, {
       api_url: "https://api.example.test",
@@ -455,7 +456,7 @@ test("Compile requires a prior publication, including in a reserved Project", as
   }
 });
 
-test("plan compile rechecks an absent destination after analysis", async (context) => {
+test("compile rechecks an absent destination after analysis", async (context) => {
   /** @type {string | undefined} */
   let cwd;
   let compilationStarts = 0;
@@ -491,7 +492,7 @@ test("plan compile rechecks an absent destination after analysis", async (contex
   assert.equal(compilationStarts, 0);
 });
 
-test("plan compile --output rechecks local Plan bytes before starting work", async (context) => {
+test("compile --output rechecks local Plan bytes before starting work", async (context) => {
   /** @type {string | undefined} */
   let cwd;
   let compilationStarts = 0;
@@ -579,7 +580,7 @@ test("a mismatched or unpinned 202 cannot authorize polling or output", async (c
   }
 });
 
-test("plan compile --output never retries an ambiguous Compilation start", async (context) => {
+test("compile --output never retries an ambiguous Compilation start", async (context) => {
   const cwd = localDirectory(context, PLAN_SOURCE, {
     api_url: "https://api.example.test",
     foundation_plan_etag: ETAG,
@@ -874,7 +875,7 @@ test("direct Compilation timeout names read-only retained-ID recovery", async (c
   assert.equal(envelope.current.compilation.id, COMPILATION_ID);
   assert.equal(envelope.current.compilation.status, "queued");
   assert.match(envelope.detail, /firstdraft compilation status/);
-  assert.match(envelope.detail, /do not rerun 'firstdraft plan compile'/);
+  assert.match(envelope.detail, /do not rerun 'firstdraft compile'/);
   assert.equal(calls.length, 1);
 });
 
@@ -931,7 +932,7 @@ test("Compile refuses a stale or missing approved pair without following a repla
   }
 });
 
-test("plan compile rejects an older Head at the accepted graph version", async (context) => {
+test("compile rejects an older Head at the accepted graph version", async (context) => {
   const cwd = localDirectory(context, PLAN_SOURCE, {
     api_url: "https://api.example.test",
     foundation_plan_etag: ETAG,
@@ -1090,9 +1091,9 @@ test("help and invalid direct-output syntax have no prerequisites", async () => 
     throw new Error("dependency must remain inaccessible");
   };
   for (const argv of [
-    ["plan", "compile", "--help"],
-    ["plan", "compile", "-h"],
-    ["plan", "compile", "--help", "--help"],
+    ["compile", "--help"],
+    ["compile", "-h"],
+    ["compile", "--help", "--help"],
   ]) {
     const help = await invoke(argv, {
       cwd: process.cwd(),
@@ -1107,12 +1108,11 @@ test("help and invalid direct-output syntax have no prerequisites", async () => 
   }
 
   for (const argv of [
-    ["plan", "compile"],
-    ["plan", "compile", "--output", "application"],
-    ["plan", "compile", "--revision", REVISION_ID],
-    ["plan", "compile", "--analysis", ANALYSIS_ID],
+    ["compile"],
+    ["compile", "--output", "application"],
+    ["compile", "--revision", REVISION_ID],
+    ["compile", "--analysis", ANALYSIS_ID],
     [
-      "plan",
       "compile",
       "--revision",
       "01900000-0000-7000-8000-00000000201A",
@@ -1120,7 +1120,6 @@ test("help and invalid direct-output syntax have no prerequisites", async () => 
       ANALYSIS_ID,
     ],
     [
-      "plan",
       "compile",
       "--revision",
       REVISION_ID,
@@ -1628,3 +1627,224 @@ for (const outputName of [".", "application"]) {
       );
   });
 }
+
+test("a lost start reuses its request ID for the approved pair across sessions, including a terminal replay", async (context) => {
+  const cwd = localDirectory(context, PLAN_SOURCE, {
+    api_url: "https://api.example.test",
+    foundation_plan_etag: ETAG,
+  });
+  const artifact = directArtifactFixture();
+  /** @type {string[]} */
+  const keys = [];
+  /** @param {string} analysis @param {string} output @param {boolean} [recover] */
+  async function attempt(analysis, output, recover = false) {
+    return invoke(
+      [
+        "compile",
+        "--revision",
+        REVISION_ID,
+        "--analysis",
+        analysis,
+        "--output",
+        output,
+      ],
+      {
+        cwd,
+        fetchFunction: async (
+          /** @type {string|Request|URL} */ input,
+          /** @type {RequestInit|undefined} */ init,
+        ) => {
+          if (init?.method === "POST") {
+            const headers = new Headers(init.headers);
+            const key = headers.get("FirstDraft-Request-Id");
+            assert(key);
+            assert.match(
+              key,
+              /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+            );
+            keys.push(key);
+            if (!recover) throw Error("response lost");
+            return jsonResponse(
+              directCompilationBody("succeeded", artifact),
+              202,
+              { Location: directCompilationPath() },
+            );
+          }
+          if (String(input).endsWith("/analysis"))
+            return jsonResponse(analysisBody("valid", 1, analysis));
+          assert.equal(new URL(String(input)).pathname, directArtifactPath());
+          return new Response(artifact.source, {
+            headers: {
+              "Content-Type": ARTIFACT_MEDIA_TYPE,
+              "Content-Length": String(artifact.source.byteLength),
+              "Cache-Control": "no-store, no-transform",
+              ETag: '"sha256:' + artifact.sha256 + '"',
+            },
+          });
+        },
+      },
+    );
+  }
+  assertHandledFailure(
+    await attempt(ANALYSIS_ID, "app"),
+    "request_outcome_unknown",
+  );
+  assertHandledFailure(
+    await attempt(STALE_ANALYSIS_ID, "app"),
+    "request_outcome_unknown",
+  );
+  const recovered = await attempt(ANALYSIS_ID, "app", true);
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(JSON.parse(recovered.stdout).compilation.id, COMPILATION_ID);
+  assertHandledFailure(
+    await attempt(ANALYSIS_ID, "new-app"),
+    "request_outcome_unknown",
+  );
+  assert.equal(keys.length, 4);
+  assert.equal(keys[0], keys[2]);
+  assert.notEqual(keys[0], keys[1]);
+  assert.notEqual(keys[0], keys[3]);
+});
+
+test("a pinned fetch can recover an earlier Screen-linked download with a newer dirty draft", async (context) => {
+  const { cwd, sources } = publishedBoard(context);
+  const manifest = sourceManifest(
+    loadSources(cwd, true),
+    PLAN_SOURCE.toString(),
+  );
+  const decisions = {
+    reports: [],
+    highlights: [{ question: "How does voting work?" }],
+  };
+  const revision = {
+    id: REVISION_ID,
+    plan_sha256: HEAD_SHA256,
+    has_screens: true,
+  };
+  const artifact = directArtifactFixture(true);
+  const old = directCompilationBody("succeeded", artifact);
+  const retained = {
+    ...old,
+    compilation: { ...old.compilation, screen_revision_id: REVISION_ID },
+  };
+  const dirty = "unfinished";
+  writeFileSync(planFilePath(cwd), dirty);
+  writeFileSync(path.join(cwd, "screens", "ballot.html"), dirty);
+  writeFileSync(
+    path.join(cwd, ".firstdraft", "screen-review.json"),
+    JSON.stringify({
+      ...revision,
+      id: "01900000-0000-7000-8000-000000002012",
+      files: {},
+    }),
+  );
+  const fetched = path.join(cwd, "recovered");
+  /** @type {{input:string|URL|Request,init:RequestInit}[]} */
+  const calls = [];
+  const fetchFunction = sequenceFetch(
+    [
+      jsonResponse({
+        project: { id: PROJECT_ID },
+        revision,
+        plan_source: PLAN_SOURCE.toString(),
+        manifest,
+        decisions,
+      }),
+      jsonResponse(retained),
+      new Response(artifact.source, {
+        headers: {
+          "Content-Type": ARTIFACT_MEDIA_TYPE,
+          "Content-Length": String(artifact.source.byteLength),
+          "Cache-Control": "no-store, no-transform",
+          ETag: '"sha256:' + artifact.sha256 + '"',
+        },
+      }),
+    ],
+    calls,
+  );
+  const result = await invoke(
+    ["revision", "fetch", "--revision", REVISION_ID, "--output", fetched],
+    { cwd, fetchFunction },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const downloaded = await invoke(
+    ["compilation", "download", COMPILATION_ID, "--output", "app"],
+    { cwd: fetched, fetchFunction },
+  );
+  assert.equal(downloaded.status, 0, downloaded.stderr);
+  assert.deepEqual(
+    calls.map((c) => c.init.method),
+    ["GET", "GET", "GET"],
+  );
+  assert.equal(
+    readFileSync(
+      path.join(
+        fetched,
+        "app",
+        ".firstdraft",
+        "design",
+        "screens",
+        "ballot.html",
+      ),
+      "utf8",
+    ),
+    sources["ballot.html"],
+  );
+  assert.deepEqual(
+    JSON.parse(
+      readFileSync(path.join(fetched, ".firstdraft", "decisions.json"), "utf8"),
+    ),
+    decisions,
+  );
+  assert.equal(readFileSync(planFilePath(cwd), "utf8"), dirty);
+  assert.equal(
+    readFileSync(path.join(cwd, "screens", "ballot.html"), "utf8"),
+    dirty,
+  );
+});
+
+test("a damaged Compile journal is preserved and identified before another start", async (context) => {
+  const cwd = localDirectory(context, PLAN_SOURCE, {
+    api_url: "https://api.example.test",
+    foundation_plan_etag: ETAG,
+  });
+  const argv = [...COMPILE, "--output", "recovered-app"];
+  const failed = await invoke(argv, {
+    cwd,
+    fetchFunction: sequenceFetch([
+      jsonResponse(analysisBody("valid")),
+      async () => {
+        throw Error("lost");
+      },
+    ]),
+  });
+  assertHandledFailure(failed, "request_outcome_unknown");
+  const dir = path.join(cwd, ".firstdraft");
+  const name = readdirSync(dir).find((name) =>
+    name.startsWith("compile-request-"),
+  );
+  assert(name);
+  const journal = path.join(dir, name);
+  for (const damaged of ["{", "{}", "x".repeat(4097)]) {
+    writeFileSync(journal, damaged);
+    /** @type {{init:RequestInit}[]} */
+    const calls = [];
+    const attempt = await invoke(argv, {
+      cwd,
+      fetchFunction: sequenceFetch(
+        [jsonResponse(analysisBody("valid"))],
+        calls,
+      ),
+    });
+    assertHandledFailure(attempt, "local_input_unreadable");
+    assert.match(
+      errorEnvelope(attempt.stderr).detail,
+      /Compile request.*Preserve the planning folder/,
+    );
+    assert.deepEqual(
+      calls.map((c) => c.init.method),
+      ["GET"],
+    );
+    assert.equal(readFileSync(journal, "utf8"), damaged);
+  }
+});

@@ -44,10 +44,11 @@ const TARGET = { id: "rails", profile: RAILS_TARGET_PROFILE };
 const PLAN_STATUS_HELP = `First Draft CLI
 
 Usage:
-  firstdraft plan status [--wait]
+  firstdraft revision status [--revision <uuid>] [--wait]
 
 Options:
       --staging  Use staging; reject a different saved origin
+      --revision  Require this Revision (defaults to the last local base)
       --wait     Poll until the current analysis reaches a terminal status
   -h, --help     Show help
 
@@ -62,7 +63,8 @@ A null project.revision means there is no matching review to approve.
 `;
 const INVALID_ARGUMENTS = jsonOutput({
   error: "invalid_arguments",
-  detail: "Invalid arguments. Run 'firstdraft plan status --help' for usage.",
+  detail:
+    "Invalid arguments. Run 'firstdraft revision status --help' for usage.",
 });
 const LOCAL_INPUT_UNREADABLE = jsonOutput({
   error: "local_input_unreadable",
@@ -72,39 +74,39 @@ const LOCAL_INPUT_UNREADABLE = jsonOutput({
 const PROJECT_NOT_PUSHED = jsonOutput({
   error: "project_not_pushed",
   detail:
-    "Publish with 'firstdraft plan push' or 'firstdraft screens publish' before requesting analysis status.",
+    "Publish with 'firstdraft revision publish' before requesting analysis status.",
 });
 
-test("plan status help has no local or network prerequisites", async () => {
+test("revision status help has no local or network prerequisites", async () => {
   const inaccessible = () => {
     throw new Error("help must not access dependencies");
   };
 
   for (const argv of [
-    ["plan", "status", "--help"],
-    ["plan", "status", "-h"],
-    ["plan", "status", "--help", "--help"],
-    ["plan", "status", "--wait", "--help"],
+    ["revision", "status", "--help"],
+    ["revision", "status", "-h"],
+    ["revision", "status", "--help", "--help"],
+    ["revision", "status", "--wait", "--help"],
   ]) {
     assert.deepEqual(
       await invoke(argv, {
         fetchFunction: inaccessible,
-        planPushFileSystem: inaccessibleFileSystem(),
+        planStateFileSystem: inaccessibleFileSystem(),
       }),
       { status: 0, stdout: PLAN_STATUS_HELP, stderr: "" },
     );
   }
 });
 
-test("plan status validates arguments before local or network access", async () => {
+test("revision status validates arguments before local or network access", async () => {
   for (const argv of [
-    ["plan", "status", "canary-secret-positional"],
-    ["plan", "status", "--canary-secret-option"],
-    ["plan", "status", "--wait", "--wait"],
+    ["revision", "status", "canary-secret-positional"],
+    ["revision", "status", "--canary-secret-option"],
+    ["revision", "status", "--wait", "--wait"],
   ]) {
     const result = await invoke(argv, {
       fetchFunction: inaccessibleFetch(),
-      planPushFileSystem: inaccessibleFileSystem(),
+      planStateFileSystem: inaccessibleFileSystem(),
     });
 
     assert.deepEqual(result, {
@@ -120,7 +122,7 @@ test("status offers migration only when the service marks this Project eligible"
   const body = analysisBody("valid");
   const response = jsonResponse(body);
   response.headers.set("FirstDraft-Plan-Migration", "available");
-  const result = await invoke(["plan", "status"], {
+  const result = await invoke(["revision", "status"], {
     cwd: remoteDirectory(context),
     fetchFunction: async () => response,
   });
@@ -148,7 +150,7 @@ test("an eligible Project without a current Analysis still directs the owner to 
       },
     },
   );
-  const result = await invoke(["plan", "status"], {
+  const result = await invoke(["revision", "status"], {
     cwd: remoteDirectory(context),
     fetchFunction: async () => response,
   });
@@ -157,7 +159,7 @@ test("an eligible Project without a current Analysis still directs the owner to 
   assert.equal(JSON.parse(result.stderr).migration.status, "available");
 });
 
-test("plan status makes one bounded GET to only the pinned origin", async (context) => {
+test("revision status makes one bounded GET to only the pinned origin", async (context) => {
   const cwd = remoteDirectory(context);
   /** @type {FetchCall[]} */
   const calls = [];
@@ -165,7 +167,7 @@ test("plan status makes one bounded GET to only the pinned origin", async (conte
   /** @type {number[]} */
   const requestTimeouts = [];
   const body = analysisBody("processing");
-  const result = await invoke(["plan", "status"], {
+  const result = await invoke(["revision", "status"], {
     cwd,
     apiUrl: "https://canary-secret.example",
     fetchFunction: recordingFetch([jsonResponse(body)], calls),
@@ -244,7 +246,7 @@ test("additive response fields are ignored rather than leaked or rejected", asyn
       ],
     },
   };
-  const result = await invoke(["plan", "status"], {
+  const result = await invoke(["revision", "status"], {
     cwd,
     fetchFunction: recordingFetch([jsonResponse(extended)], []),
   });
@@ -266,7 +268,7 @@ test("diagnostics preserve each supported optional subject shape", async (contex
     const body = analysisBody("valid", {
       analysis: { diagnostics: [diagnostic("warning", { subject })] },
     });
-    const result = await invoke(["plan", "status"], {
+    const result = await invoke(["revision", "status"], {
       cwd,
       fetchFunction: recordingFetch([jsonResponse(body)], []),
     });
@@ -279,10 +281,10 @@ test("diagnostics preserve each supported optional subject shape", async (contex
   }
 });
 
-test("plan status exposes the complete canonical GapSet and digest", async (context) => {
+test("revision status exposes the complete canonical GapSet and digest", async (context) => {
   const cwd = remoteDirectory(context);
   const body = analysisBody("valid");
-  const result = await invoke(["plan", "status"], {
+  const result = await invoke(["revision", "status"], {
     cwd,
     fetchFunction: recordingFetch([jsonResponse(body)], []),
   });
@@ -294,13 +296,13 @@ test("plan status exposes the complete canonical GapSet and digest", async (cont
   assert.deepEqual(output.analysis.gap_set.gaps, body.analysis.gap_set.gaps);
 });
 
-test("plan status accepts the pinned Service zero-gap canonical digest", async (context) => {
+test("revision status accepts the pinned Service zero-gap canonical digest", async (context) => {
   const cwd = remoteDirectory(context);
   const body = analysisBody("valid");
   body.analysis.gap_set.gaps = [];
   body.analysis.gap_set_sha256 =
     "654363ccbabcd9894f7c9c8617aa9310c12c650e8693f9388661624d28f7e439";
-  const result = await invoke(["plan", "status"], {
+  const result = await invoke(["revision", "status"], {
     cwd,
     fetchFunction: recordingFetch([jsonResponse(body)], []),
   });
@@ -322,7 +324,7 @@ test("all validated analysis states are command results rather than transport fa
   ]) {
     const cwd = remoteDirectory(context);
     const body = analysisBody(status);
-    const result = await invoke(["plan", "status"], {
+    const result = await invoke(["revision", "status"], {
       cwd,
       fetchFunction: recordingFetch([jsonResponse(body)], []),
     });
@@ -341,7 +343,7 @@ test("an initialized but unpushed Plan explains the required recovery", async (c
     project_id: PROJECT_ID,
   });
 
-  const result = await invoke(["plan", "status"], {
+  const result = await invoke(["revision", "status"], {
     cwd,
     apiUrl: "https://canary-secret.example",
     fetchFunction: inaccessibleFetch(),
@@ -384,7 +386,7 @@ test("invalid private state never selects a network destination", async (context
     const cwd = temporaryDirectory(context);
     mkdirSync(path.join(cwd, ".firstdraft"));
     writeFileSync(path.join(cwd, ".firstdraft", "state.json"), source);
-    const result = await invoke(["plan", "status"], {
+    const result = await invoke(["revision", "status"], {
       cwd,
       fetchFunction: inaccessibleFetch(),
     });
@@ -401,7 +403,7 @@ test("invalid private state never selects a network destination", async (context
 test("missing paths and state symlinks are rejected without following them", async (context) => {
   const missing = temporaryDirectory(context);
   assert.deepEqual(
-    await invoke(["plan", "status"], {
+    await invoke(["revision", "status"], {
       cwd: missing,
       fetchFunction: inaccessibleFetch(),
     }),
@@ -416,7 +418,7 @@ test("missing paths and state symlinks are rejected without following them", asy
     path.join(symlinked, ".firstdraft", "state.json"),
   );
   assert.deepEqual(
-    await invoke(["plan", "status"], {
+    await invoke(["revision", "status"], {
       cwd: symlinked,
       fetchFunction: inaccessibleFetch(),
     }),
@@ -439,7 +441,7 @@ test("wait polls sequentially until the same analysis becomes valid", async (con
     jsonResponse(body),
   );
   let active = false;
-  const result = await invoke(["plan", "status", "--wait"], {
+  const result = await invoke(["revision", "status", "--wait"], {
     cwd,
     fetchFunction: async (input, init) => {
       assert.equal(active, false, "poll requests must not overlap");
@@ -478,7 +480,7 @@ test("wait stops on each terminal analysis status without another poll", async (
     const cwd = remoteDirectory(context);
     const terminal = analysisBody(status);
     let sleeps = 0;
-    const result = await invoke(["plan", "status", "--wait"], {
+    const result = await invoke(["revision", "status", "--wait"], {
       cwd,
       fetchFunction: recordingFetch(
         [jsonResponse(analysisBody("processing")), jsonResponse(terminal)],
@@ -505,7 +507,7 @@ test("wait stops on its first failed read instead of repairing it speculatively"
     const cwd = remoteDirectory(context);
     let requests = 0;
     let sleeps = 0;
-    const network = await invoke(["plan", "status", "--wait"], {
+    const network = await invoke(["revision", "status", "--wait"], {
       cwd,
       fetchFunction: async () => {
         requests += 1;
@@ -534,7 +536,7 @@ test("wait stops on its first failed read instead of repairing it speculatively"
       detail: "Analysis status is temporarily unavailable.",
     };
     let sleeps = 0;
-    const rejected = await invoke(["plan", "status", "--wait"], {
+    const rejected = await invoke(["revision", "status", "--wait"], {
       cwd,
       fetchFunction: recordingFetch(
         [jsonResponse(processing), problemResponse(problem, 503)],
@@ -563,7 +565,7 @@ test("status distinguishes no matching review, Plan-only and Screen Revisions", 
     { id: REVISION_ID, has_screens: true },
   ]) {
     const body = analysisBody("valid", { project: { revision } });
-    const result = await invoke(["plan", "status"], {
+    const result = await invoke(["revision", "status"], {
       cwd,
       fetchFunction: recordingFetch([jsonResponse(body)], []),
     });
@@ -579,7 +581,7 @@ test("status distinguishes no matching review, Plan-only and Screen Revisions", 
     { id: "canary", has_screens: true },
   ]) {
     const body = analysisBody("valid", { project: { revision } });
-    const result = await invoke(["plan", "status"], {
+    const result = await invoke(["revision", "status"], {
       cwd,
       fetchFunction: recordingFetch([jsonResponse(body)], []),
     });
@@ -591,7 +593,7 @@ test("status distinguishes no matching review, Plan-only and Screen Revisions", 
 
 test("wait detects a changed Revision even with the same Analysis", async (context) => {
   const cwd = remoteDirectory(context);
-  const result = await invoke(["plan", "status", "--wait"], {
+  const result = await invoke(["revision", "status", "--wait"], {
     cwd,
     planStatusSleep: async () => {},
     fetchFunction: recordingFetch(
@@ -617,7 +619,7 @@ test("wait does not follow a replacement analysis silently", async (context) => 
     project: { graph_version: 2 },
     analysis: { id: OTHER_ANALYSIS_ID, graph_version: 2 },
   });
-  const result = await invoke(["plan", "status", "--wait"], {
+  const result = await invoke(["revision", "status", "--wait"], {
     cwd,
     fetchFunction: recordingFetch(
       [jsonResponse(first), jsonResponse(replacement)],
@@ -632,7 +634,7 @@ test("wait does not follow a replacement analysis silently", async (context) => 
     stderr: jsonOutput({
       error: "analysis_changed",
       detail:
-        "The current Revision or Analysis changed while waiting. Run 'firstdraft plan status --wait' again and review the current pair.",
+        "The current Revision or Analysis changed while waiting. Run 'firstdraft revision status --wait' again and review the current pair.",
       current: replacement,
     }),
   });
@@ -646,7 +648,7 @@ test("wait has a fixed overall deadline and reports the last verified state", as
   let sleeps = 0;
   /** @type {number[]} */
   const requestTimeouts = [];
-  const result = await invoke(["plan", "status", "--wait"], {
+  const result = await invoke(["revision", "status", "--wait"], {
     cwd,
     fetchFunction: async () => {
       requests += 1;
@@ -670,7 +672,7 @@ test("wait has a fixed overall deadline and reports the last verified state", as
     stderr: jsonOutput({
       error: "wait_timed_out",
       detail:
-        "The current analysis is still processing after the bounded wait. Run 'firstdraft plan status --wait' again to continue waiting.",
+        "The current analysis is still processing after the bounded wait. Run 'firstdraft revision status --wait' again to continue waiting.",
       current: processing,
     }),
   });
@@ -692,7 +694,7 @@ test("a response body failure at the wait deadline reports the last verified sta
       controller.error(new Error("canary-secret body deadline"));
     },
   });
-  const result = await invoke(["plan", "status", "--wait"], {
+  const result = await invoke(["revision", "status", "--wait"], {
     cwd,
     fetchFunction: recordingFetch(
       [
@@ -717,7 +719,7 @@ test("a response body failure at the wait deadline reports the last verified sta
     stderr: jsonOutput({
       error: "wait_timed_out",
       detail:
-        "The current analysis is still processing after the bounded wait. Run 'firstdraft plan status --wait' again to continue waiting.",
+        "The current analysis is still processing after the bounded wait. Run 'firstdraft revision status --wait' again to continue waiting.",
       current: processing,
     }),
   });
@@ -734,7 +736,7 @@ test("validated problem responses are whitelisted for agent recovery", async (co
     detail: "This Project does not have a current analysis run.",
     canary: "canary-secret-problem-field",
   };
-  const result = await invoke(["plan", "status"], {
+  const result = await invoke(["revision", "status"], {
     cwd,
     fetchFunction: recordingFetch([problemResponse(problem, 404)], []),
   });
@@ -761,7 +763,7 @@ test("validated problem responses are whitelisted for agent recovery", async (co
 test("missing credentials and a validated 401 use one stable authentication error", async (context) => {
   const cwd = remoteDirectory(context);
   let requests = 0;
-  const missing = await invoke(["plan", "status"], {
+  const missing = await invoke(["revision", "status"], {
     cwd,
     apiToken: "",
     fetchFunction: async () => {
@@ -786,7 +788,7 @@ test("missing credentials and a validated 401 use one stable authentication erro
     detail: "Provide a valid API token.",
     canary: "canary-secret-response-field",
   };
-  const rejected = await invoke(["plan", "status"], {
+  const rejected = await invoke(["revision", "status"], {
     cwd,
     fetchFunction: recordingFetch([problemResponse(problem, 401)], []),
   });
@@ -826,7 +828,7 @@ test("invalid HTTP responses are non-retryable and never expose their body", asy
     }),
   ]) {
     const cwd = remoteDirectory(context);
-    const result = await invoke(["plan", "status"], {
+    const result = await invoke(["revision", "status"], {
       cwd,
       fetchFunction: recordingFetch([response], []),
     });
@@ -842,7 +844,7 @@ test("invalid HTTP responses are non-retryable and never expose their body", asy
 test("network, redirect, and response-stream failures advise bounded retries", async (context) => {
   const cwd = remoteDirectory(context);
   const calls = [];
-  const network = await invoke(["plan", "status"], {
+  const network = await invoke(["revision", "status"], {
     cwd,
     fetchFunction: async (input, init) => {
       calls.push({ input, init });
@@ -863,7 +865,7 @@ test("network, redirect, and response-stream failures advise bounded retries", a
       controller.error(new Error("canary-secret stream failure"));
     },
   });
-  const streamed = await invoke(["plan", "status"], {
+  const streamed = await invoke(["revision", "status"], {
     cwd,
     fetchFunction: recordingFetch(
       [
@@ -1058,7 +1060,7 @@ test("success responses are rejected unless every contract field is valid", asyn
       jsonResponse(candidate.body, 200, {
         "X-Canary": "canary-secret-response",
       });
-    const result = await invoke(["plan", "status"], {
+    const result = await invoke(["revision", "status"], {
       cwd,
       fetchFunction: recordingFetch([response], []),
     });
@@ -1087,7 +1089,7 @@ test("valid timestamps include offsets, lowercase RFC 3339 markers, and leap sec
       completed_at: "2017-01-01T01:00:00+01:00",
     },
   });
-  const result = await invoke(["plan", "status"], {
+  const result = await invoke(["revision", "status"], {
     cwd,
     fetchFunction: recordingFetch([jsonResponse(body)], []),
   });
@@ -1099,7 +1101,7 @@ test("valid timestamps include offsets, lowercase RFC 3339 markers, and leap sec
   });
 });
 
-test("plan status has a dedicated 128 MiB declared and streamed response bound", async (context) => {
+test("revision status has a dedicated 128 MiB declared and streamed response bound", async (context) => {
   assert.equal(MAX_PLAN_STATUS_RESPONSE_BYTES, 128 * 1024 * 1024);
   const cwd = remoteDirectory(context);
   let declaredCancelled = false;
@@ -1108,7 +1110,7 @@ test("plan status has a dedicated 128 MiB declared and streamed response bound",
       declaredCancelled = true;
     },
   });
-  const declared = await invoke(["plan", "status"], {
+  const declared = await invoke(["revision", "status"], {
     cwd,
     fetchFunction: recordingFetch(
       [
@@ -1135,7 +1137,7 @@ test("plan status has a dedicated 128 MiB declared and streamed response bound",
       streamedCancelled = true;
     },
   });
-  const streamed = await invoke(["plan", "status"], {
+  const streamed = await invoke(["revision", "status"], {
     cwd,
     fetchFunction: recordingFetch(
       [
@@ -1180,7 +1182,7 @@ test("the packaged executable polls a real local analysis endpoint", async (cont
   );
   const child = spawn(
     process.execPath,
-    [executable, "plan", "status", "--wait"],
+    [executable, "revision", "status", "--wait"],
     {
       cwd,
       env: {
@@ -1417,19 +1419,13 @@ function inaccessibleFetch() {
   };
 }
 
-/** @returns {import("../src/commands/plan-push.js").PlanPushFileSystem} */
+/** @returns {import("../src/plan-state.js").PlanStateFileSystem} */
 function inaccessibleFileSystem() {
   return {
     lstatSync() {
       throw new Error("filesystem must not run");
     },
     readFileSync() {
-      throw new Error("filesystem must not run");
-    },
-    renameSync() {
-      throw new Error("filesystem must not run");
-    },
-    writeFileSync() {
       throw new Error("filesystem must not run");
     },
   };
@@ -1487,3 +1483,32 @@ function temporaryDirectory(context) {
   context.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
+
+test("revision status pins the first read to a saved or explicitly requested ID", async (context) => {
+  const cwd = remoteDirectory(context);
+  writeFileSync(
+    path.join(cwd, ".firstdraft", "screen-review.json"),
+    JSON.stringify({
+      id: OTHER_PROJECT_ID,
+      plan_sha256: HEAD_SOURCE_SHA256,
+      files: {},
+    }),
+  );
+  for (const flags of [[], ["--revision", OTHER_PROJECT_ID], ["--wait"]]) {
+    const current = analysisBody("valid");
+    const result = await invoke(["revision", "status", ...flags], {
+      cwd,
+      fetchFunction: async () => jsonResponse(current),
+    });
+    assert.equal(JSON.parse(result.stderr).error, "analysis_changed");
+    assert.equal(
+      JSON.parse(result.stderr).current.project.revision.id,
+      REVISION_ID,
+    );
+  }
+  const same = await invoke(["revision", "status", "--revision", REVISION_ID], {
+    cwd,
+    fetchFunction: async () => jsonResponse(analysisBody("valid")),
+  });
+  assert.equal(same.status, 0, same.stderr);
+});

@@ -349,7 +349,7 @@ test("a note about generated code with no Compilation given or recorded sends no
   assert.deepEqual(JSON.parse(result.stderr), {
     error: "compilation_not_recorded",
     detail:
-      "No Compilation is recorded for this Project, so nothing was sent. 'firstdraft plan compile' and 'firstdraft compilation download' record the one whose code they write; to name one yourself, pass its compilation.id with --compilation-id.",
+      "No Compilation is recorded for this Project, so nothing was sent. 'firstdraft compile' and 'firstdraft compilation download' record the one whose code they write; to name one yourself, pass its compilation.id with --compilation-id.",
   });
 
   // Only a note about generated code names a Compilation.
