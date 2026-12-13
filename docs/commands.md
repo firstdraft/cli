@@ -8,7 +8,7 @@ login in one command or in two steps that an agent runs, local Foundation Plan
 initialization, hosted Project creation and screen review, local application-key and UUID generation, conditional whole-document push, whole-graph analysis
 status polling, direct Compile-and-materialize, retained-Compilation inspection and
 cancellation, the account's report setting, progress and failure reports, notes, and maintenance-item listing,
-inspection, resolution, deferral, and owner questions. It requires API contract `0.11.0` or a later patch on the same minor line. The [changelog](https://github.com/firstdraft/cli/blob/main/CHANGELOG.md) describes each version.
+inspection, resolution, deferral, and owner questions. It requires API contract `0.12.0` or a later patch on the same minor line. The [changelog](https://github.com/firstdraft/cli/blob/main/CHANGELOG.md) describes each version.
 [What the CLI sends](#what-the-cli-sends) lists every request and what it carries.
 
 ## Command map
@@ -31,7 +31,7 @@ inspection, resolution, deferral, and owner questions. It requires API contract 
 | `firstdraft plan push`                | Yes     | Conditionally submit the exact whole Plan                                   |
 | `firstdraft plan status`              | Yes     | Read or wait for the current whole-graph analysis                           |
 | `firstdraft plan setup`               | Yes     | Read the reviewed Plan’s setup steps and their Project link                 |
-| `firstdraft plan compile`             | Yes     | Compile the Plan or approved review into the current folder                 |
+| `firstdraft plan compile`             | Yes     | Compile the approved Revision and Analysis into the current folder          |
 | `firstdraft compilation status`       | Yes     | Inspect a retained Compilation by ID                                        |
 | `firstdraft compilation download`     | Yes     | Verify and materialize a successful retained Compilation                    |
 | `firstdraft compilation cancel`       | Yes     | Cancel a queued or running Compilation by ID                                |
@@ -52,7 +52,7 @@ inspection, resolution, deferral, and owner questions. It requires API contract 
 After the readiness check, run `firstdraft project start` in the app's planning folder. Give the owner the returned
 Project URL. Its private local UUID and origin are written before the request, so another start opens the same
 Project after a lost response. Run `firstdraft plan init --name "Awards Pool"` there to initialize the reserved
-Project's Plan. A Project opened this way requires a published and approved screen revision for Compile. To start a
+Project's Plan. A Project opened this way requires approval for a published Screen Revision and its Analysis before Compile. To start a
 Plan-only interview, begin with `plan init` in a fresh folder. An existing Plan-only Project can publish its first screens and selected theme from its original planning directory after its first successful Plan push.
 
 Write the ordered screen list to `screens/board.json`. Paths are relative to `screens/`. For example:
@@ -88,10 +88,10 @@ An accepted publication writes a pending theme selection to `application.appeara
 An authored preset takes precedence over the Project preset. If the Plan changed during publication, the result
 includes `published_web_theme` for reconciliation. Retrying a pending publication sends the exact saved request.
 
-Record the returned review ID with the owner's feedback. After separate Compile approval, run
-`firstdraft plan compile --revision <approved-id>`, optionally with `--output <absent-directory>`. The CLI
-checks the exact local Plan and every selected source before starting. The service checks the requested revision
-and Plan ETag together. Find the editable sources under `.firstdraft/design/screens/` in either output. A retained download of a screen-linked Compilation uses its per-revision local receipt and requires restoration of that revision’s Plan and source files. Complete
+Record the returned review ID with the owner's feedback. Before Compile, run `firstdraft plan status --wait`.
+Confirm that `project.revision.has_screens` is true and the Revision ID is the selected board's review ID.
+[Review the exact Revision and Analysis](#compile-the-current-plan) with the owner. The CLI checks the local
+Plan, receipt and every selected source before starting. Find the editable sources under `.firstdraft/design/screens/` in either output. A retained download of a screen-linked Compilation uses its per-revision local receipt and requires restoration of that revision’s Plan and source files. Complete
 the Rails integration and exercise the selected flows as part of the app's own implementation.
 
 ### Fetch a published review
@@ -102,7 +102,7 @@ From the original planning folder, run:
 firstdraft screens fetch --review <review-id> --output ../published-review
 ```
 
-The command reads that revision from the Project's saved origin (API 0.11.1 or a later patch on that API line).
+The command reads that revision from the Project's saved origin (API 0.12.x).
 Choose an absent directory under an existing parent. The result identifies the Project, review, Plan digest,
 absolute output path and number of submitted files. The copy contains the exact submitted
 `.firstdraft/foundation-plan.json` and every submitted HTML, CSS, image and font under `screens/`,
@@ -139,7 +139,9 @@ For staging, select it on the login and on the first remote command:
 ```sh
 firstdraft --staging login
 firstdraft --staging plan push
-firstdraft plan compile --staging
+firstdraft plan status --wait --staging
+# After the owner approves this pair
+firstdraft plan compile --staging --revision <revision-id> --analysis <analysis-id>
 ```
 
 ### How login works
@@ -259,8 +261,8 @@ note on standard error when an environment token will override the saved login, 
 
 `--staging` may precede the command group or appear among a remote command's options, including `login` and
 `logout`. It selects `https://staging.firstdraft.com`. `plan init` and `generate` remain local; a global flag on a
-local command does not save an environment selection. The first successful push, including the push within
-`plan compile`, pins the API origin in `.firstdraft/state.json`.
+local command does not save an environment selection. The first successful push or Project reservation pins the API origin in
+`.firstdraft/state.json`. Compile requires an existing publication.
 
 Existing Projects keep their pinned origin with or without the flag. A CLI upgrade does not migrate a Project or its
 credentials. A staging flag that disagrees with a Project's pin stops before any request.
@@ -313,8 +315,8 @@ Beyond the header, a command sends only what it needs:
 | `project start`                           | The reserved Project ID in the request path                                                                                                                                                                                    |
 | `screens fetch`                           | Project ID and requested review ID                                                                                                                                                                                             |
 | `screens publish`                         | Project ID for theme selection, revision ID, previous revision and Head preconditions, exact Plan text and digest, screen names and order, declared HTML and asset files and their digests, and referenced Plan and sample IDs |
-| `plan push`, Plan-only `plan compile`     | The exact local Plan bytes and the saved Head ETag, or the ETag supplied to `plan push --if-match`                                                                                                                             |
-| `plan compile --revision`                 | The approved revision ID and Plan ETag in request headers, with Project, analysis and Compilation reads. The Plan bytes are already hosted.                                                                                    |
+| `plan push`                               | The exact local Plan bytes and the saved Head ETag, or the ETag supplied to `plan push --if-match`                                                                                                                             |
+| `plan compile`                            | The approved Revision ID, Analysis ID and Plan ETag in request headers, with Analysis and Compilation reads. The CLI sends no Plan or Screen bytes.                                                                            |
 | `plan fetch`                              | Project ID and, for a historical read, the requested digest                                                                                                                                                                    |
 | `plan migrate`                            | Project ID for preview or current sources. Apply adds the previously previewed Head digest, review ID and preview digest.                                                                                                      |
 | `plan setup`                              | The Project ID and, when supplied, the review ID and workshop context                                                                                                                                                          |
@@ -398,7 +400,7 @@ when `FIRSTDRAFT_PLUGIN_VERSION` holds a version. When First Draft names a newer
   Failure: when generated code fails in a way the README does not list, run 'firstdraft report failure --kind <kind>' once you have fixed it or stopped trying, where <kind> is setup_failure, spec_failure, boot_error, or lint_failure; 'firstdraft report failure --help' lists the other fields.
   Each report names the Compilation that the CLI last recorded for this Project when 'firstdraft plan compile' or 'firstdraft compilation download' wrote its code; to name a different one, put its compilation.id right after 'report progress' or 'report failure'.
   Run each report and note command from the generated application's root, or from the Project's directory before the code is written or after --output. Each prints what it sends: pass only text that may leave this computer, never secrets or the person's data.
-  Notes: send a note only when a problem with First Draft cost you a real detour and is likely to happen again, never for routine debugging, and only after the Plan has been pushed once with 'firstdraft plan push' or 'firstdraft plan compile'.
+  Notes: send a note only when a problem with First Draft cost you a real detour and is likely to happen again, never for routine debugging, and only after publishing the Plan with 'firstdraft plan push' or 'firstdraft screens publish'.
   Unstated request: when the person asked for something the Plan could not state, run 'firstdraft note unstated_request --request <text>', adding --workaround <text> for what you wrote in the Plan instead or left for later.
   Unclear guidance: when a Skill page or a diagnostic was unclear, run 'firstdraft note unclear_guidance --page <page> --unclear <text>', where <page> is the page's path inside the Skill, such as SKILL.md or references/plan/policies.md; for a diagnostic code or a CLI error value, give --code <code> in place of or beside --page, and add --workaround <text> for what you did instead.
   Wrong output: when analysis or generated code was wrong, run 'firstdraft note wrong_output --source <source> --expected <text> --actual <text>', where <source> is analysis or generated_code; a note about generated code names the recorded Compilation as a report does, and 'firstdraft note wrong_output --help' lists --code, --file, and --workaround.
@@ -487,8 +489,7 @@ Use `--count <n>` to print several independently generated UUIDv7 values, one pe
 
 ## Fetch and migrate a hosted Foundation Plan
 
-Run these commands from the Project's original planning folder. They require service API 0.11.2.
-Other commands keep their accepted API 0.11.x range.
+Run these commands from the Project's original planning folder on API 0.12.x.
 
 ```sh
 firstdraft plan fetch --output scratch/head.json
@@ -543,7 +544,7 @@ On the next session, `plan fetch --base` and `plan migrate` use the reconciled b
 folder successfully publishes that source again. A later successful Plan push supersedes only the Plan base.
 Screens publication supersedes both. Publish when requested, using `plan push --if-match '<complete-etag>'`
 or `screens publish --after <review-id-or-none> --head <head-digest>`. A changed precondition calls for another
-fetch and reconciliation. Wait for valid Analysis of the published Version before Compile.
+fetch and reconciliation. Review the published Revision and valid Analysis with the owner before Compile.
 
 ## Push a Foundation Plan
 
@@ -621,6 +622,11 @@ or `superseded`. Every validated analysis status is a successful read with exit 
 `analysis.status` value and inspect `analysis.diagnostics` rather than treating a completed analysis with issues as
 a transport failure.
 
+The response identifies the Analysis in `analysis.id`. When a published Revision matches the current inputs,
+`project.revision` contains its `id` and a boolean `has_screens`. A Plan-only Revision has `has_screens: false`.
+A null `project.revision` means there is no matching review to approve. This can occur even with a valid
+Analysis. Reconcile the local sources and publish the intended inputs before requesting approval.
+
 The projection includes the exact [Head](#head-and-its-etag) digest, Analyzer and Compiler releases, selected target,
 and `analysis.gap_set` plus `analysis.gap_set_sha256`. A `valid` run always returns the complete parsed canonical
 `firstdraft.foundation-gaps/2` object, including every ordered gap record and an empty `gaps` array when nothing is
@@ -628,46 +634,48 @@ missing. Both GapSet fields are `null` for every other status. The CLI validates
 generation, releases, target, canonical digest, and complete record shapes, then prints the records without
 truncating or rewriting them.
 
-Status reads require the API origin pinned by a successful push. They never select an origin from the current
+Status reads require a published Plan and its saved API origin. They never select an origin from the current
 environment, expose the private ETag, follow redirects, or modify local state. Each request has a bounded timeout,
 ordinary response reads retain a 2 MiB bound, while this potentially gap-heavy response has a dedicated 128 MiB
-bound. Every response is fully validated, and polling will not silently switch to a replacement analysis. The wait
+bound. Every response is fully validated, and polling stops if the Revision or Analysis changes. The wait
 repeats only validated `processing` responses and stops on its first failed read. A network failure is safe to retry
 a bounded number of times because the command sends only `GET` requests. See
 [read-only failures](errors.md#read-only-status-failures) if the problem persists.
 
 ## Compile the current Plan
 
-Compile into the current local folder:
+Use the same approval steps for every Project, including one without Screens.
+
+1. Publish the intended inputs with `firstdraft plan push` for a Plan alone or
+   [`firstdraft screens publish`](#hosted-screens) for a Plan and board. If those inputs are already published,
+   go straight to the status check. The Plan push receipt does not identify the approved pair.
+2. Run `firstdraft plan status --wait`. Require a non-null `project.revision` and a `valid` Analysis. Review
+   the Plan, any Screens and the gaps with the owner. Show `project.revision.id` and `analysis.id` together
+   and obtain approval for that exact pair. A new Analysis can replace an earlier one on the same Revision.
+3. Pass the two approved lowercase UUIDv7 values. Keep those IDs even if a later status read returns new ones.
 
 ```sh
-firstdraft plan compile
+firstdraft plan compile --revision <revision-id> --analysis <analysis-id>
 ```
 
-This is equivalent to `firstdraft plan compile --output .`. Use `--output ./application` for another absent
-directory. No GitHub connection, repository clone, or push is required. Compilation runs on the First Draft service;
-output and the application runtime are local. To put the application on GitHub, create and push a repository with
-`git` and `gh` after it is written.
+Compile makes one current Analysis read. It stops if either ID has changed, if no matching review exists,
+or if the Analysis is no longer valid. It never publishes edits or picks a replacement pair. An owner who
+wants to proceed with changed inputs must review and approve them first.
 
-For a Project with published screens, run `firstdraft plan compile --revision <approved-id>` as described in
-[Hosted screens](#hosted-screens). It uses the published Plan and checks that the local Plan and sources match the review.
+The saved Head ETag and SHA-256 of the exact local `.firstdraft/foundation-plan.json` bytes must match the
+Analysis. When `has_screens` is true, the local receipt and selected Screen files must match that Revision.
+The bodyless Compilation start request sends the complete ETag in `If-Match`, the approved Revision ID in
+`FirstDraft-Revision` and the approved Analysis ID in `FirstDraft-Analysis-Run`. The service checks all three
+at start, including changes between the read and the request.
 
-In a Plan-only workflow, `plan compile` first pushes the exact current bytes in
-`.firstdraft/foundation-plan.json`, even when those bytes are unchanged, and saves the accepted ETag using the same
-contract as `plan push`. It then waits up to two minutes for an analysis whose graph version and
-`head_source_sha256` exactly match that accepted push, polling past a terminal result retained for an older Head.
-Invalid JSON, schema diagnostics, semantic diagnostics, a failed analysis, a superseded analysis, or a recurring
-diagnostic stop the command with structured output; no Compilation is requested.
-
-Only a `valid` analysis proceeds to Compilation. Immediately before the conditional Compilation start, the CLI
-re-reads the local Plan and requires its exact bytes and saved state to match the accepted Head. It extracts
-the accepted source SHA-256 from the saved ETag, hashes the current local bytes, and sends that complete ETag in
-`If-Match`.
+Output defaults to `--output .`. Use `--output ./application` for a separate absent directory. Compilation runs
+on the First Draft service. The files and application runtime are local. To put the app on GitHub, create
+and push a repository with `git` and `gh` after the files are written.
 
 ### Materialize a direct Compilation
 
 The CLI accepts either an explicit absent destination beneath an existing real directory or a path
-that resolves to the physical current directory. It validates either destination before pushing the Plan. An absent
+that resolves to the physical current directory. It validates either destination before reading the Analysis. An absent
 destination is checked again after analysis; root adoption instead holds its owned lock and performs the exact
 pre-move identity recheck described below. Other existing destinations remain invalid, so
 `--output ./application` retains its absent-directory contract.
@@ -695,9 +703,9 @@ Git-backed root adoption invokes the installed Git executable explicitly. Read-o
 `git --no-optional-locks` with stable NUL-delimited porcelain so it does not refresh the index. Before remote work,
 the CLI verifies in a temporary preview that every currently ignored entry remains ignored after its path and
 applicable worktree `.gitignore` files move beneath `.firstdraft/design`; repository-local and configured global
-exclusions are both honored. A refusal is `invalid_output_path` with a machine-readable `reason` and happens before Plan push.
+exclusions are both honored. A refusal is `invalid_output_path` with a machine-readable `reason` and happens before the Analysis read.
 
-The CLI creates `.firstdraft-root-output` with exclusive creation during the pre-push output check and holds it
+The CLI creates `.firstdraft-root-output` with exclusive creation during the initial output check and holds it
 through analysis, Compilation, and materialization. That directory is both the single-writer lock and the owned
 transaction journal, so a concurrent root adoption is refused before either command sends a request. Immediately
 after acquiring it, the CLI captures every other top-level entry's exact name, entry type, device, and inode. After
@@ -759,9 +767,10 @@ path identities, and verify its original snapshot before removing the transactio
 reports `root_busy` until that state is reconciled; a foreign preexisting directory with the same reserved name
 reports `root_reserved_path`.
 
-After valid analysis, the CLI requests one Compilation for that exact reviewed Head. It validates that the `202` response identifies the same Project, graph version, Head, Analysis,
-Compiler release, and target; polls only that retained Compilation for up to ten minutes; downloads its exact
-artifact; and applies the same integrity and atomic materialization contract as `compilation download`. An ambiguous
+The CLI checks that the `202` response matches the Project, Revision, Analysis, selected board if present,
+graph version, Head, Compiler release and target. It polls only that retained Compilation for up to ten
+minutes, downloads its exact artifact and applies the same integrity and atomic materialization checks
+as `compilation download`. An ambiguous
 Compilation start is not retried automatically. After a validated `202`, later status, artifact, authentication,
 and materialization failures retain the last validated Compilation projection so the caller can recover by ID
 without starting duplicate work. Follow the [direct Compilation recovery procedure](errors.md#direct-compilation-recovery).
@@ -817,6 +826,10 @@ metadata or operational tooling. `plan compile` waits for and downloads its own 
 firstdraft compilation status 01900000-0000-7000-8000-000000000001
 firstdraft compilation status 01900000-0000-7000-8000-000000000001 --wait
 ```
+
+New Compilations identify the approved pair in `compilation.revision_id` and `compilation.analysis_run_id`.
+Earlier Compilations can have a null `revision_id`. For boards, `compilation.screen_revision_id` still identifies
+the selected Screen review. Retained reads and downloads use the recorded identities even if the Project changes.
 
 Without `--wait`, the command makes exactly one metadata-only `GET`. With `--wait`, it polls that same Compilation
 sequentially for at most ten minutes and rejects changes to its identity, Head provenance, target, or lifecycle
@@ -980,8 +993,8 @@ retries.
 
 When reports are on, an agent also sends First Draft a note about a problem with First Draft itself: a request the Plan
 could not state, guidance that was unclear, or output that was wrong. One yes covers reports and notes. A note belongs to
-the Project, so the agent can send one during the interview, before any Compile, once the Plan's first push has pinned
-the Project; before that push the command ends with `project_not_pushed`. Run it from the Project's directory, or from
+the Project. The agent can send one during the interview after the first Plan push or Screen publication.
+Before publication the command ends with `project_not_pushed`. Run it from the Project's directory, or from
 the generated application's root after root adoption, as a report:
 
 ```sh
@@ -1181,8 +1194,8 @@ timeout. Each request takes its method and path from one
 
 `project start` reserves or reopens the Project. A fresh `screens publish` reads the theme selection and sends the declared screen files and working Plan together. A pending retry sends the saved publication. `screens fetch` reads one pinned review from the same Project.
 `plan fetch` reads the source, selecting a digest with `?sha256=`. `plan migrate` reads the migration endpoint and posts only with `--apply`.
-`plan push` sends the Plan `PUT`, and `plan status` reads the analysis. Plan-only `plan compile` does both, while `--revision` reads analysis for the published Plan. Compile then starts a
-Compilation, polls it, and downloads its artifact.
+`plan push` sends the Plan `PUT`, and `plan status` reads the Analysis. `plan compile` reads the current Analysis,
+starts one [conditional Compilation](#compile-the-current-plan), polls it and downloads the artifact.
 `compilation status` reads one retained Compilation. `compilation download` reads it and downloads its artifact.
 `compilation cancel` cancels it. `account` reads `/v1/account`, and `start` reads it when it has a token.
 `report progress` and `report failure` read it and, with reports on, post their report. Each `note` command reads it
@@ -1195,10 +1208,10 @@ and, with reports on, posts its note.
 CLI, opens `/oauth/authorize` and `/device`, so they have no rows.
 
 The first push sends `If-None-Match: *`. Later pushes and the Compilation start `POST` send the saved Head ETag in
-`If-Match`, unless `plan push --if-match` supplies the Head ETag to use. The cancel `POST` sends no precondition header. The resolution, deferral, and owner-question `POST`s send
+`If-Match`, unless `plan push --if-match` supplies the Head ETag to use. The Compilation start also sends `FirstDraft-Revision` and `FirstDraft-Analysis-Run`. The cancel `POST` sends no precondition header. The resolution, deferral, and owner-question `POST`s send
 a JSON body and no precondition header.
 
-The `/v1` routes require API contract `0.11.0` or a later patch on the same minor line. `API_CONTRACT_RANGE` in `src/service-client.js` declares that range,
+The `/v1` routes require API contract `0.12.0` or a later patch on the same minor line. `API_CONTRACT_RANGE` in `src/service-client.js` declares that range,
 `release/compatibility.json` declares it for the Service's release compatibility check, and
 `test/release-compatibility.test.js` keeps the two equal. The CLI reads `FirstDraft-API-Contract` on every response
 and stops at a Service outside the range, as [update line and refusals](#update-line-and-refusals) describes: with

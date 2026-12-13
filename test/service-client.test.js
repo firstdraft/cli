@@ -19,6 +19,18 @@ import { VERSION } from "../src/version.js";
 
 const ORIGIN = "https://firstdraft.com";
 const PROJECT_ID = "01900000-0000-7000-8000-000000009001";
+const REVISION_ID = "01900000-0000-7000-8000-000000009003";
+const ANALYSIS_ID = "01900000-0000-7000-8000-000000009004";
+const COMPILE = [
+  "plan",
+  "compile",
+  "--revision",
+  REVISION_ID,
+  "--analysis",
+  ANALYSIS_ID,
+  "--output",
+  "application",
+];
 const COMPILATION_ID = "01900000-0000-7000-8000-000000009002";
 const TOKEN = "canary-service-token";
 const ETAG = '"sha256:' + "a".repeat(64) + '"';
@@ -293,13 +305,13 @@ test("a stop that did not cut the command short keeps its result and names the s
 });
 
 test("the CLI accepts only its declared API contract range", async () => {
-  assert.deepEqual(API_CONTRACT_RANGE, [">= 0.11.0", "< 0.12.0"]);
+  assert.deepEqual(API_CONTRACT_RANGE, [">= 0.12.0", "< 0.13.0"]);
 
   for (const contract of [
-    "0.11.0",
-    "0.11.7",
-    "  0.11.0 ",
-    "0.11.2+build.7",
+    "0.12.0",
+    "0.12.7",
+    "  0.12.0 ",
+    "0.12.2+build.7",
     "unknown",
     "0.11",
   ]) {
@@ -315,15 +327,15 @@ test("the CLI accepts only its declared API contract range", async () => {
   }
 
   for (const [contract, kind] of /** @type {[string, string][]} */ ([
-    ["0.12.0", "newer"],
-    ["0.12.0+build.7", "newer"],
-    ["0.12.0-rc.1", "newer"],
+    ["0.13.0", "newer"],
+    ["0.13.0+build.7", "newer"],
+    ["0.13.0-rc.1", "newer"],
     ["1.0.0", "newer"],
     ["0.8.1", "older"],
     ["0.9.0-rc.1", "older"],
-    ["0.10.0", "older"],
-    ["0.11.0-rc.1", "older"],
-    ["0.11.2-rc.1", "prerelease"],
+    ["0.11.2", "older"],
+    ["0.12.0-rc.1", "older"],
+    ["0.12.2-rc.1", "prerelease"],
   ])) {
     const session = createServiceSession({ env: {}, notify: () => undefined });
     const request = session.fetch(async () => versionedResponse({ contract }));
@@ -407,7 +419,7 @@ test("a 429 without Retry-After or a problem says to wait a minute", async () =>
 test("a 429 reports the limit even when the response also requires an update", async () => {
   for (const headers of [
     { "FirstDraft-Minimum-CLI": "99.0.0" },
-    { "FirstDraft-API-Contract": "0.12.0" },
+    { "FirstDraft-API-Contract": "0.13.0" },
   ]) {
     const session = createServiceSession({
       env: {},
@@ -433,7 +445,7 @@ test("a 429 reports the limit even when the response also requires an update", a
 test("the stop line for an older or prerelease contract does not advise updating", async () => {
   for (const [contract, sentence] of /** @type {[string, string][]} */ ([
     ["0.8.7", "serves API contract 0.8.7, which is older than"],
-    ["0.11.2-rc.1", "serves prerelease API contract 0.11.2-rc.1, which"],
+    ["0.12.2-rc.1", "serves prerelease API contract 0.12.2-rc.1, which"],
   ])) {
     /** @type {string[]} */
     const lines = [];
@@ -565,21 +577,19 @@ test("plan push keeps its accepted result below the minimum and names the stop",
 });
 
 test("plan compile sends nothing after a response below the minimum", async (context) => {
-  const cwd = await initializedProject(context);
+  const cwd = await publishedProject(context);
   /** @type {string[]} */
   const requests = [];
-  const result = await invoke(["plan", "compile", "--output", "application"], {
+  const result = await invoke(COMPILE, {
     cwd,
     env: {},
     fetchFunction: async (input, init) => {
       requests.push(`${init?.method} ${new URL(String(input)).pathname}`);
-      return acceptedPush(cwd, { latestCli: "99.0.0", minimumCli: "99.0.0" });
+      return versionedResponse({ latestCli: "99.0.0", minimumCli: "99.0.0" });
     },
   });
 
-  assert.deepEqual(requests, [
-    `PUT /v1/projects/${PROJECT_ID}/foundation-plan`,
-  ]);
+  assert.deepEqual(requests, [`GET /v1/projects/${PROJECT_ID}/analysis`]);
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
   assert.deepEqual(errorEnvelope(result.stderr), {
@@ -593,29 +603,23 @@ test("plan compile sends nothing after a response below the minimum", async (con
 });
 
 test("a stop after a Compilation started names it instead of advising another", async (context) => {
-  const cwd = await initializedProject(context);
+  const cwd = await publishedProject(context);
   const current = {
     project: { id: PROJECT_ID, graph_version: 1 },
     compilation: { id: COMPILATION_ID, status: "queued" },
   };
-  const result = await invoke(["plan", "compile", "--output", "application"], {
+  const result = await invoke(COMPILE, {
     cwd,
-    planCompilePush: async () => ({
-      outcome: "updated",
-      etag: ETAG,
-      status: 200,
-      body: {
-        project: { id: PROJECT_ID, graph_version: 1 },
-        foundation_plan: { source_sha256: "a".repeat(64) },
-        diagnostics: [],
-      },
-    }),
     planCompileReadStatus: async () => ({
       status: 200,
       body: /** @type {any} */ ({
-        project: { id: PROJECT_ID, graph_version: 1 },
+        project: {
+          id: PROJECT_ID,
+          graph_version: 1,
+          revision: { id: REVISION_ID, has_screens: false },
+        },
         analysis: {
-          id: COMPILATION_ID,
+          id: ANALYSIS_ID,
           graph_version: 1,
           head_source_sha256: "a".repeat(64),
           status: "valid",
@@ -647,18 +651,18 @@ test("a stop after a Compilation started names it instead of advising another", 
 });
 
 test("a Service outside the API contract range is refused with both versions", async (context) => {
-  const cwd = await initializedProject(context);
-  const result = await invoke(["plan", "compile", "--output", "application"], {
+  const cwd = await publishedProject(context);
+  const result = await invoke(COMPILE, {
     cwd,
-    fetchFunction: async () => acceptedPush(cwd, { contract: "0.12.0" }),
+    fetchFunction: async () => versionedResponse({ contract: "0.13.0" }),
   });
 
   assert.equal(result.status, 1);
   assert.deepEqual(errorEnvelope(result.stderr), {
     error: "api_contract_unsupported",
-    detail: `First Draft at ${ORIGIN} serves API contract 0.12.0, which is newer than CLI ${VERSION} accepts. The CLI stopped before the command finished and sent nothing more. Tell the person to update with the steps at ${UPDATE_URL}, then run the same command again, with the same options.`,
-    api_contract: "0.12.0",
-    accepted_api_contract: [">= 0.11.0", "< 0.12.0"],
+    detail: `First Draft at ${ORIGIN} serves API contract 0.13.0, which is newer than CLI ${VERSION} accepts. The CLI stopped before the command finished and sent nothing more. Tell the person to update with the steps at ${UPDATE_URL}, then run the same command again, with the same options.`,
+    api_contract: "0.13.0",
+    accepted_api_contract: [">= 0.12.0", "< 0.13.0"],
     cli_version: VERSION,
     update_url: UPDATE_URL,
   });
@@ -786,6 +790,17 @@ function parse(value) {
     text: value,
     release: value,
   };
+}
+
+/** @param {import("node:test").TestContext} context */
+async function publishedProject(context) {
+  const cwd = await initializedProject(context);
+  const pushed = await invoke(["plan", "push"], {
+    cwd,
+    fetchFunction: async () => acceptedPush(cwd, {}),
+  });
+  assert.equal(pushed.status, 0, pushed.stderr);
+  return cwd;
 }
 
 /** @param {import("node:test").TestContext} context */

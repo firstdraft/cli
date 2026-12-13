@@ -26,7 +26,16 @@ const REMOTE_COMMANDS = [
   ["plan", "push"],
   ["plan", "status"],
   ["plan", "setup"],
-  ["plan", "compile", "--output", "application"],
+  [
+    "plan",
+    "compile",
+    "--revision",
+    "01900000-0000-7000-8000-000000008003",
+    "--analysis",
+    "01900000-0000-7000-8000-000000008004",
+    "--output",
+    "application",
+  ],
   ["compilation", "status", COMPILATION_ID],
   ["compilation", "download", COMPILATION_ID, "--output", "application"],
   ["compilation", "cancel", COMPILATION_ID],
@@ -169,34 +178,27 @@ test("staging accepts a root or remote-command flag and a matching URL override"
 });
 
 test("the first remote request defaults to production or explicitly selects staging", async (context) => {
-  for (const command of [
-    remoteCommand("plan", "push"),
-    remoteCommand("plan", "compile"),
-  ]) {
-    for (const staging of [false, true]) {
-      const cwd = projectDirectory(context);
-      let requests = 0;
-      const result = await invoke(
-        staging ? ["--staging", ...command] : command,
-        {
-          cwd,
-          fetchFunction: async (input, init) => {
-            requests += 1;
-            assert.equal(
-              new URL(String(input)).origin,
-              staging ? STAGING : PRODUCTION,
-            );
-            assert.equal(
-              new Headers(init?.headers).get("authorization"),
-              `Bearer ${staging ? STAGING_TOKEN : PRODUCTION_TOKEN}`,
-            );
-            return authenticationProblem();
-          },
-        },
-      );
-      assert.equal(requests, 1);
-      assert.equal(errorEnvelope(result.stderr).status, 401);
-    }
+  const command = remoteCommand("plan", "push");
+  for (const staging of [false, true]) {
+    const cwd = projectDirectory(context);
+    let requests = 0;
+    const result = await invoke(staging ? ["--staging", ...command] : command, {
+      cwd,
+      fetchFunction: async (input, init) => {
+        requests += 1;
+        assert.equal(
+          new URL(String(input)).origin,
+          staging ? STAGING : PRODUCTION,
+        );
+        assert.equal(
+          new Headers(init?.headers).get("authorization"),
+          `Bearer ${staging ? STAGING_TOKEN : PRODUCTION_TOKEN}`,
+        );
+        return authenticationProblem();
+      },
+    });
+    assert.equal(requests, 1);
+    assert.equal(errorEnvelope(result.stderr).status, 401);
   }
 });
 

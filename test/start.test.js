@@ -39,7 +39,7 @@ const REPORTS_ON = [
   "Failure: when generated code fails in a way the README does not list, run 'firstdraft report failure --kind <kind>' once you have fixed it or stopped trying, where <kind> is setup_failure, spec_failure, boot_error, or lint_failure; 'firstdraft report failure --help' lists the other fields.",
   "Each report names the Compilation that the CLI last recorded for this Project when 'firstdraft plan compile' or 'firstdraft compilation download' wrote its code; to name a different one, put its compilation.id right after 'report progress' or 'report failure'.",
   "Run each report and note command from the generated application's root, or from the Project's directory before the code is written or after --output. Each prints what it sends: pass only text that may leave this computer, never secrets or the person's data.",
-  "Notes: send a note only when a problem with First Draft cost you a real detour and is likely to happen again, never for routine debugging, and only after the Plan has been pushed once with 'firstdraft plan push' or 'firstdraft plan compile'.",
+  "Notes: send a note only when a problem with First Draft cost you a real detour and is likely to happen again, never for routine debugging, and only after publishing the Plan with 'firstdraft plan push' or 'firstdraft screens publish'.",
   "Unstated request: when the person asked for something the Plan could not state, run 'firstdraft note unstated_request --request <text>', adding --workaround <text> for what you wrote in the Plan instead or left for later.",
   "Unclear guidance: when a Skill page or a diagnostic was unclear, run 'firstdraft note unclear_guidance --page <page> --unclear <text>', where <page> is the page's path inside the Skill, such as SKILL.md or references/plan/policies.md; for a diagnostic code or a CLI error value, give --code <code> in place of or beside --page, and add --workaround <text> for what you did instead.",
   "Wrong output: when analysis or generated code was wrong, run 'firstdraft note wrong_output --source <source> --expected <text> --actual <text>', where <source> is analysis or generated_code; a note about generated code names the recorded Compilation as a report does, and 'firstdraft note wrong_output --help' lists --code, --file, and --workaround.",
@@ -296,7 +296,7 @@ test("below the minimum, start gives the handled refusal instead of ready", asyn
 });
 
 test("an API contract outside the accepted range is not ready", async (context) => {
-  for (const contract of ["0.10.0", "0.12.0"]) {
+  for (const contract of ["0.11.2", "0.13.0"]) {
     const result = await invoke(context, ["start"], {
       saved: { [PRODUCTION]: SAVED_TOKEN },
       fetchFunction: async () =>
@@ -433,7 +433,7 @@ test("a version refusal wins over a failed account read", async (context) => {
           status: 200,
           headers: {
             "Content-Type": "application/json",
-            "FirstDraft-API-Contract": "0.12.0",
+            "FirstDraft-API-Contract": "0.13.0",
           },
         }),
       "api_contract_unsupported",
@@ -516,7 +516,7 @@ function account(reports, headers = {}) {
       status: 200,
       headers: {
         "Content-Type": "application/json",
-        "FirstDraft-API-Contract": "0.11.0",
+        "FirstDraft-API-Contract": "0.12.0",
         ...headers,
       },
     },

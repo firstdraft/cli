@@ -129,7 +129,10 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     JSON.parse(readFileSync(stateFile, "utf8")).project_id,
     original.project_id,
   );
-  assert.throws(() => reviewedSources(cwd, undefined), /obtain approval/);
+  assert.throws(
+    () => reviewedSources(cwd, generateUuidV7()),
+    /matching local Screen review receipt/,
+  );
   if (process.platform !== "win32") {
     const adoption = prepareRootOutput({ root: cwd });
     try {

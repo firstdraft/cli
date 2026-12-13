@@ -27,6 +27,7 @@ const PROJECT_ID = "01900000-0000-7000-8000-000000003001";
 const COMPILATION_ID = "01900000-0000-7000-8000-000000003002";
 const ANALYSIS_ID = "01900000-0000-7000-8000-000000003004";
 const API_TOKEN = `fd_${"b".repeat(43)}`;
+const REVISION_ID = "01900000-0000-7000-8000-000000003005";
 const RETAINED_HEAD = "1".repeat(64);
 const CANONICAL_PLAN = "4".repeat(64);
 const LOCAL_HEAD = "9".repeat(64);
@@ -66,6 +67,8 @@ test("direct Compilation pins the reviewed Plan and materializes one retained ar
       projectId: PROJECT_ID,
       graphVersion: 7,
       headSourceSha256,
+      revisionId: REVISION_ID,
+      hasScreens: false,
       analysisRunId: ANALYSIS_ID,
       compilerRelease: COMPILER_RELEASE,
       target: TARGET,
@@ -105,6 +108,35 @@ test("direct Compilation pins the reviewed Plan and materializes one retained ar
     readFileSync(path.join(output, "README.md"), "utf8"),
     "Movie Catalog\n",
   );
+});
+
+test("retained reads accept a historical null Revision and refuse a switch during polling", async (context) => {
+  const cwd = remoteDirectory(context);
+  const legacy = compilationBody("queued", {
+    compilation: { revision_id: null },
+  });
+  const read = await invoke(["compilation", "status", COMPILATION_ID], {
+    cwd,
+    fetchFunction: sequenceFetch([jsonResponse(legacy)]),
+  });
+  assert.equal(read.status, 0, read.stderr);
+  assert.deepEqual(JSON.parse(read.stdout), legacy);
+  for (const revision_id of [null, PROJECT_ID]) {
+    const wait = await invoke(
+      ["compilation", "status", COMPILATION_ID, "--wait"],
+      {
+        cwd,
+        compilationSleep: async () => {},
+        fetchFunction: sequenceFetch([
+          jsonResponse(compilationBody("queued")),
+          jsonResponse(
+            compilationBody("running", { compilation: { revision_id } }),
+          ),
+        ]),
+      },
+    );
+    assertHandledFailure(wait, "compilation_changed");
+  }
 });
 
 test("compilation status makes one canonical GET and returns terminal failures successfully", async (context) => {
@@ -201,6 +233,8 @@ test("compilation status has a bounded wait and validates exact response shapes"
 
   for (const body of [
     { ...compilationBody("queued"), additive: true },
+    compilationBody("queued", { compilation: { revision_id: undefined } }),
+    compilationBody("queued", { compilation: { revision_id: "bad-id" } }),
     compilationBody("queued", {
       compilation: { status_path: `${STATUS_PATH}/status` },
     }),
@@ -235,7 +269,12 @@ test("a retained staging download authenticates metadata and artifact from its p
       stagingApiToken: token,
       fetchFunction: sequenceFetch(
         [
-          jsonResponse(compilationBody("succeeded", { artifact: fixture })),
+          jsonResponse(
+            compilationBody("succeeded", {
+              artifact: fixture,
+              compilation: { revision_id: null },
+            }),
+          ),
           artifactResponse(fixture),
         ],
         calls,
@@ -244,6 +283,7 @@ test("a retained staging download authenticates metadata and artifact from its p
   );
 
   assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).compilation.revision_id, null);
   assert.equal(calls.length, 2);
   for (const { input, init } of calls) {
     assert.equal(
@@ -649,6 +689,7 @@ function compilationBody(status, changes = {}) {
     project: { id: PROJECT_ID, graph_version: 7 },
     compilation: {
       id: COMPILATION_ID,
+      revision_id: REVISION_ID,
       analysis_run_id: ANALYSIS_ID,
       graph_version: 7,
       head_source_sha256: RETAINED_HEAD,

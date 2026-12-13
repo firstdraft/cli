@@ -21,7 +21,7 @@ remain human-readable text on standard error with exit 2. Unexpected programming
 
 ## Screen review recovery
 
-If the service does not advertise live screen files, update it to API 0.11.0 or a later patch on that API line. The CLI
+If the service does not advertise live screen files, update it to API 0.12.0 or a later patch on that API line. The CLI
 stops before uploading a new board. A pending publication replays its saved request.
 
 `screen_review_failed` describes a Project-start, publication or reviewed-source problem. Retry an interrupted
@@ -62,7 +62,7 @@ The service problem appears in `response` when the CLI can verify its shape:
   An interrupted rebased publication accepts the same two options on replay.
 - `412 screen_review_changed` in `compilation_start_rejected` means the service declined to start Compile for the
   requested review and Plan. Inspect the current revision and Head, reconcile and publish any changes, and obtain
-  approval for the revision before passing it to `plan compile --revision`. When graph versions differ, the Plan
+  approval for both the Revision and the matching Analysis. When graph versions differ, the Plan
   passed through another generation even if its current bytes match an older review.
 - A CLI that publishes captured images can receive `422 invalid_review_theme` when previewing the working Plan.
   Correct the presets or override tokens in `application.appearance.web_theme` and publish again.
@@ -77,7 +77,7 @@ A failed `screens fetch` is safe to retry in a fresh output directory. If the de
 preserve every submitted name exactly (for example, two directories differing only in case, or a reserved
 Windows device name), choose a compatible volume or rename the files and references in the original planning
 folder and publish a new review. For a 404, check the Project and revision ID;
-the fetch endpoint requires API 0.11.1. A 422 with `screen_review_source_unavailable` means the service cannot
+the fetch endpoint requires API 0.12.0. A 422 with `screen_review_source_unavailable` means the service cannot
 supply the complete original bundle, including for historical capture-only reviews. Use the original planning
 folder or reconstruct the board and submit it for a new review. A fetched board's formatting may differ from the
 local receipt; Compile continues to check the original published working files. When an older service lacks
@@ -186,7 +186,7 @@ is reported as itself, with its recovery data, after the stop line.
 ## Plan source and migration recovery
 
 `plan_fetch_failed` leaves the output absent or preserves the file already there. Choose a fresh filename in an
-existing scratch directory. These routes require API 0.11.2. Check the service problem in `response.code`.
+existing scratch directory. These routes require API 0.12.0. Check the service problem in `response.code`.
 
 - `400 invalid_source_sha256` means the requested digest is malformed. Pass the 64 lowercase hexadecimal
   characters from the expected source’s SHA-256 to `--sha256`.
@@ -231,10 +231,9 @@ Both apply and recording a reconciled base require this folder’s pending publi
 
 ## Ambiguous mutations
 
-`plan compile` supplies `phase: "push" | "compilation"` when `request_outcome_unknown` requires
-phase-specific recovery:
+Use the command that reported `request_outcome_unknown` to choose a recovery path.
 
-- `phase: "push"`, and `request_outcome_unknown` from `plan push`, mean the Plan may have been accepted, but the
+- During `plan push`, the Plan may have been accepted, but the
   response could not be verified, so local state was not changed. Run the same command once more, with the same
   options and environment; a first push without a pinned origin otherwise goes to production. If First Draft accepts
   it, carry on. If it answers `server_rejected` with status `412` (`precondition_failed`), the create or update precondition no longer
@@ -244,12 +243,12 @@ phase-specific recovery:
   Copy that download response's strong ETag exactly, including the double quotes. A second 412 requires another
   comparison. For a first push that never saved an ETag, start a new Project, which forks this one: run
   `firstdraft plan init --name <name>` in a new folder, copy `.firstdraft/foundation-plan.json` from the old folder
-  over the new one, and push or compile from there with the same options and the old folder's origin: the `api_url`
+  over the new one, and push from there with the same options and the old folder's origin: the `api_url`
   in its `.firstdraft/state.json`, or, when a first push never saved one, the origin that push used. Select it with
   `--staging` for staging, or the same `FIRSTDRAFT_API_URL` for a custom origin. A new folder has no pinned origin,
   so without one the push goes to production. Never construct an ETag from the Plan
   digest or edit `.firstdraft/state.json`.
-- `phase: "compilation"` means the Compilation may have started, but its identity is unknown. The CLI never repeats that
+- During `plan compile`, `phase: "compilation"` means the Compilation may have started, but its identity is unknown. The CLI never repeats that
   `POST` itself. Run the same `plan compile` command, with the same options and environment, once more. If a Compilation
   is still active, First Draft refuses with `compilation_active` and names it; follow
   [stuck Compilation recovery](#stuck-compilation-recovery). Otherwise the rerun starts a new Compilation; one that the
@@ -273,8 +272,22 @@ starts a new Compilation after analysis.
 
 ## Direct Compilation recovery
 
-Do not rerun `plan compile` after its Compilation start was accepted: that command creates new work; it is not a
-retained-Compilation reconciliation command.
+Compile never publishes a Plan. Before a start, handle these results as follows.
+
+- `project_not_pushed` means this folder has no saved publication. Publish with `plan push` or `screens publish`
+  and follow the [review steps](commands.md#compile-the-current-plan).
+- For `analysis_changed` or `plan_not_valid`, inspect `current` and run `plan status --wait`. A null Revision
+  means there is no matching review. Check what was published and reconcile any changes. A different Analysis
+  on the same Revision also requires fresh approval. Never substitute the newest IDs automatically.
+- For `local_plan_changed` or `screen_review_failed`, preserve local edits. Restore the approved Plan and
+  selected sources or publish the intended changes and review again.
+- For `compilation_start_rejected`, inspect `status` and `response.code`. A 412 `precondition_failed` means
+  the service could not match the approved inputs. A 412 `screen_review_changed` identifies a changed board.
+  Read status again and reconcile before requesting approval. A 428 `precondition_required` or
+  400 `invalid_precondition` indicates missing or malformed headers. Check CLI and service compatibility
+  and that the request preserved all three preconditions before retrying.
+
+After a validated start, recover by the retained Compilation ID. Rerunning `plan compile` creates new work.
 
 If `request_outcome_unknown` reports `phase: "compilation"`, the start request did not yield a validated retained
 ID. The CLI sent exactly one `POST` and did not retry it. Rerun `plan compile` once, as
@@ -327,25 +340,24 @@ in a fresh folder first. Run `firstdraft plan init --name <name>` and bring the 
 new format and target. Bring the reconciled board and files into `screens/`, use `data-screen-key` and
 `data-screen-label` for element selection, and run `firstdraft screens publish`. For a Plan-only Project,
 run `firstdraft plan push`. Check valid Analysis for that publication and obtain approval before compiling.
-Use the new revision ID for Screens. The original Project and its published reviews remain available.
+Use the approved Revision and Analysis IDs for every Project. The original Project and its published reviews remain available.
 
 If `compilation download` encounters an artifact in an earlier Plan format, it reports `invalid_artifact`.
 `compilation status` can still show the retained result. To generate a current artifact from a retired Project,
 follow the migration or new-Project steps above.
 
-A Project allows one active Compilation. While one is queued or running, `plan push` and `plan compile` report
-`server_rejected` with First Draft's `409 compilation_active` problem in `response`, because the Plan cannot be
-replaced. `plan compile` can also meet it at the Compilation start, as `compilation_start_rejected`. Either problem's
-`response.detail` names the active Compilation's ID.
+A Project allows one active Compilation. While one is queued or running, First Draft can refuse a Plan push
+with `server_rejected` or a Compile with `compilation_start_rejected`. Both return the 409 `compilation_active`
+problem and name the active Compilation in `response.detail`.
 
 1. Read that Compilation once with `firstdraft compilation status <id>`. One that has reached `succeeded`, `failed`,
-   or `cancelled` no longer blocks. Rerun the original Compile command, including its approved `--revision` and
-   `--output` options when present.
+   or `cancelled` no longer blocks. Rerun the original Compile command, using the approved `--revision` and
+   `--analysis` values and the same output options.
 2. If it is still `queued` or `running` well after a Compilation normally finishes, for example after a
    `plan compile` wait timed out, cancel it with `firstdraft compilation cancel <id>`. Cancelling throws away any
    work it is still doing.
-3. After the cancel succeeds, rerun that same command. If the hosted revision has changed, obtain approval for
-   the new revision before starting another Compile.
+3. After the cancel succeeds, rerun that same command. If either ID has changed, obtain approval for
+   the new pair before starting another Compile.
 
 Cancel never changes a succeeded or failed Compilation, and repeating it is safe:
 
@@ -431,15 +443,16 @@ again. First Draft refuses to resolve an item that is still resolved, with `main
 | Network commands                                           | `authentication_required`                                                                          |    1 | No environment or saved token exists for the origin, or First Draft rejected it.                                             |
 | Plan, `compilation *`, `report`, `note`, `maintain`        | `local_input_unreadable`                                                                           |    1 | Required local Plan or private state, the Compilation record, or an application's `.firstdraft/gaps.json` could not be read. |
 | Status, Compile, Compilation, `report`, `note`, `maintain` | `project_not_pushed`                                                                               |    1 | The local Project has no accepted Plan recorded.                                                                             |
-| `plan push`, `plan compile`                                | `request_outcome_unknown`                                                                          |    1 | A mutation or its response could not be verified; `plan compile` identifies its mutation phase.                              |
-| `plan push`, `plan compile`                                | `local_state_not_saved`                                                                            |    1 | The Plan was accepted but the private ETag state could not be replaced; includes `recovery_state`.                           |
-| `plan push`, `plan compile`                                | `server_rejected`                                                                                  |    1 | First Draft returned validated Plan diagnostics or rejected the request with a validated problem.                            |
+| `plan push`, `plan compile`                                | `request_outcome_unknown`                                                                          |    1 | The result is unknown. Compile reports `phase: "compilation"`.                                                               |
+| `plan push`                                                | `local_state_not_saved`                                                                            |    1 | The Plan was accepted but the private ETag state could not be replaced; includes `recovery_state`.                           |
+| `plan push`                                                | `server_rejected`                                                                                  |    1 | First Draft returned validated Plan diagnostics or rejected the request with a validated problem.                            |
 | `plan status`                                              | `server_rejected`                                                                                  |    1 | First Draft rejected the analysis status request with a validated non-authentication problem.                                |
 | `plan setup`                                               | `plan_setup_unavailable`, `invalid_server_response`                                                |    1 | Check the selected review and origin or report an invalid response. See [Project setup recovery](#project-setup-recovery).   |
 | `plan status`                                              | `status_unavailable`, `invalid_server_response`                                                    |    1 | The analysis read failed or violated its protocol.                                                                           |
 | `plan compile`                                             | `analysis_status_unavailable`, `invalid_analysis_status`, `analysis_status_rejected`               |    1 | The bounded analysis read failed, was invalid, or was rejected.                                                              |
-| Analysis waits                                             | `analysis_changed`, `wait_timed_out`, `analysis_wait_timed_out`                                    |    1 | The pinned analysis changed or remained processing at the deadline.                                                          |
-| `plan compile`                                             | `plan_not_valid`                                                                                   |    1 | Analysis completed without `valid`; `current` contains diagnostics and status.                                               |
+| `plan status --wait`                                       | `wait_timed_out`                                                                                   |    1 | The pinned Analysis remained processing at the deadline.                                                                     |
+| `plan status --wait`, `plan compile`                       | `analysis_changed`                                                                                 |    1 | The reviewed pair changed or no longer matches the saved Head.                                                               |
+| `plan compile`                                             | `plan_not_valid`                                                                                   |    1 | The Analysis is not valid. `current` contains diagnostics and status.                                                        |
 | `plan compile`                                             | `local_plan_changed`                                                                               |    1 | Local bytes or saved state changed after acceptance, before the selected mutation.                                           |
 | `plan compile`                                             | `compilation_start_rejected`, `compilation_status_unavailable`, `invalid_compilation_status`       |    1 | Direct start was rejected or retained status failed; post-start errors include `current`.                                    |
 | `plan compile`                                             | `compilation_changed`, `compilation_wait_timed_out`, `compilation_failed`, `compilation_cancelled` |    1 | The pinned direct Compilation changed, timed out, failed, or was cancelled.                                                  |

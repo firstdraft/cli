@@ -27,7 +27,7 @@ const TERMINAL_STATUSES = new Set([
 ]);
 const ALL_STATUSES = new Set(["processing", ...TERMINAL_STATUSES]);
 const RESPONSE_KEYS = ["analysis", "project"];
-const PROJECT_KEYS = ["graph_version", "id"];
+const PROJECT_KEYS = ["graph_version", "id", "revision"];
 const ANALYSIS_KEYS = [
   "id",
   "graph_version",
@@ -99,7 +99,7 @@ export class PlanStatusNotPushedError extends Error {}
 export class PlanStatusChangedError extends Error {
   /** @param {AnalysisResponse} current */
   constructor(current) {
-    super("The current analysis changed while it was being polled.");
+    super("The referenced Revision or Analysis changed.");
     this.current = current;
   }
 }
@@ -116,7 +116,7 @@ export class PlanStatusTimeoutError extends Error {
  * @typedef {object} PlanStatusOptions
  * @property {string} cwd
  * @property {boolean} [wait]
- * @property {number} [expectedGraphVersion]
+ * @property {() => void} [throwIfStopped]
  * @property {typeof globalThis.fetch} [fetchFunction]
  * @property {PlanStatusFileSystem} [fileSystem]
  * @property {(timeoutMs: number) => AbortSignal} [createRequestSignal]
@@ -126,7 +126,7 @@ export class PlanStatusTimeoutError extends Error {
 
 /**
  * @typedef {object} AnalysisResponse
- * @property {{id: string, graph_version: number}} project
+ * @property {{id: string, graph_version: number, revision: {id: string, has_screens: boolean} | null}} project
  * @property {{id: string, graph_version: number, head_source_sha256: string, analyzer_release: string, compiler_release: string, target: {id: string, profile: string}, status: string, diagnostics: Record<string, unknown>[], gap_set: Record<string, unknown> | null, gap_set_sha256: string | null, started_at: string | null, completed_at: string | null}} analysis
  */
 
@@ -156,7 +156,7 @@ export class PlanStatusTimeoutError extends Error {
 export async function readPlanStatus({
   cwd,
   wait = false,
-  expectedGraphVersion,
+  throwIfStopped,
   fetchFunction = globalThis.fetch,
   fileSystem = DEFAULT_FILE_SYSTEM,
   createRequestSignal = (timeoutMs) => AbortSignal.timeout(timeoutMs),
@@ -213,6 +213,7 @@ export async function readPlanStatus({
       throw error;
     }
 
+    throwIfStopped?.();
     const migrationAvailable =
       response.headers.get("FirstDraft-Plan-Migration") === "available";
     if (response.status !== 200) {
@@ -248,22 +249,11 @@ export async function readPlanStatus({
     }
 
     current = parsed;
-    if (
-      expectedGraphVersion !== undefined &&
-      current.analysis.graph_version !== expectedGraphVersion
-    ) {
-      if (!wait || current.analysis.graph_version > expectedGraphVersion) {
-        throw new PlanStatusChangedError(current);
-      }
-
-      const remaining = deadline === null ? 0 : deadline - now();
-      if (remaining <= 0) throw new PlanStatusTimeoutError(current);
-      await sleep(Math.min(POLL_INTERVAL_MS, remaining));
-      continue;
-    }
-
     first ??= parsed;
     if (
+      current.project.revision?.id !== first.project.revision?.id ||
+      current.project.revision?.has_screens !==
+        first.project.revision?.has_screens ||
       current.analysis.id !== first.analysis.id ||
       current.analysis.graph_version !== first.analysis.graph_version
     ) {
@@ -306,6 +296,7 @@ function parseAnalysisResponse(value, projectId) {
     !hasRequiredKeys(project, PROJECT_KEYS) ||
     !hasRequiredKeys(analysis, ANALYSIS_KEYS) ||
     project.id !== projectId ||
+    !isRevision(project.revision) ||
     !isGraphVersion(project.graph_version) ||
     !isUuidV7(analysis.id) ||
     !isGraphVersion(analysis.graph_version) ||
@@ -367,6 +358,13 @@ function parseAnalysisResponse(value, projectId) {
     project: {
       id: project.id,
       graph_version: project.graph_version,
+      revision:
+        project.revision === null
+          ? null
+          : {
+              id: project.revision.id,
+              has_screens: project.revision.has_screens,
+            },
     },
     analysis: {
       id: analysis.id,
@@ -383,6 +381,16 @@ function parseAnalysisResponse(value, projectId) {
       completed_at: analysis.completed_at,
     },
   };
+}
+
+/** @param {unknown} value @returns {value is AnalysisResponse["project"]["revision"]} */
+function isRevision(value) {
+  return (
+    value === null ||
+    (hasRequiredKeys(value, ["id", "has_screens"]) &&
+      isUuidV7(value.id) &&
+      typeof value.has_screens === "boolean")
+  );
 }
 
 /** @param {unknown} value @returns {value is string} */

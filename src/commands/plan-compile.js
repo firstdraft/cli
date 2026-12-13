@@ -1,27 +1,24 @@
 import { readPlanState } from "../plan-state.js";
 import { reviewedSources } from "./screens.js";
-import { compileAndDownload } from "./compilation.js";
+import {
+  compileAndDownload,
+  CompilationLocalStateError,
+} from "./compilation.js";
+import { etagDigest } from "../plan-migration-state.js";
 import {
   prepareCompilationOutputTarget,
   releaseCompilationOutputTarget,
 } from "../compilation-artifact.js";
 import {
-  PlanPushNetworkError,
-  PlanPushProtocolError,
-  pushPlan,
-  resolveApiUrl,
-} from "./plan-push.js";
-import { PlanStatusChangedError, readPlanStatus } from "./plan-status.js";
-
-export class PlanCompilePushRejectedError extends Error {
-  /**
-   * @param {{status: number, responseKind: "diagnostics" | "problem" | null, body: Record<string, unknown> | null}} result
-   */
-  constructor(result) {
-    super("First Draft rejected the current Foundation Plan.");
-    this.result = result;
-  }
-}
+  FirstDraftNetworkError,
+  FirstDraftProtocolError,
+} from "../api-response.js";
+import { resolveApiUrl } from "./plan-push.js";
+import {
+  PlanStatusChangedError,
+  PlanStatusNotPushedError,
+  readPlanStatus,
+} from "./plan-status.js";
 
 export class PlanCompileAnalysisRejectedError extends Error {
   /**
@@ -60,86 +57,101 @@ export class PlanCompileAnalysisInvalidError extends Error {
 /**
  * @typedef {object} CompilePlanOptions
  * @property {string} cwd
- * @property {boolean} [holdsRootReservation]
- * @property {string} [reviewedDigest]
+ * @property {string} output
+ * @property {string} revision
+ * @property {string} analysis
  * @property {string} [apiUrl]
+ * @property {() => void} [throwIfStopped]
  * @property {typeof globalThis.fetch} [fetchFunction]
- * @property {import("./plan-push.js").PlanPushFileSystem} [fileSystem]
- * @property {() => string} [createTemporaryId]
- * @property {(timeoutMs?: number) => AbortSignal} [createRequestSignal]
- * @property {(delayMs: number) => Promise<void>} [analysisSleep]
- * @property {() => number} [analysisNow]
+ * @property {import("../plan-state.js").PlanStateFileSystem} [fileSystem]
+ * @property {(timeoutMs: number) => AbortSignal} [createRequestSignal]
+ * @property {(delayMs: number) => Promise<void>} [compilationSleep]
+ * @property {() => number} [compilationNow]
  * @property {(progress: import("../plan-compile-progress.js").PlanCompileProgress) => void} [onProgress]
- * @property {typeof pushPlan} [push]
  * @property {typeof readPlanStatus} [readStatus]
+ * @property {typeof compileAndDownload} [compile]
  */
 
-/**
- * @typedef {CompilePlanOptions & {
- *   output: string,
- *   revision?: string,
- *   compilationSleep?: (delayMs: number) => Promise<void>,
- *   compilationNow?: () => number,
- *   compile?: typeof compileAndDownload
- * }} CompilePlanToDirectoryOptions
- */
-
-/**
- * Submit and analyze the exact current local Plan, then start one direct
- * Compilation and materialize its verified artifact into an absent directory
- * or the eligible current directory.
- *
- * @param {CompilePlanToDirectoryOptions} options
- */
+/** @param {CompilePlanOptions} options */
 export async function compilePlanToDirectory({
   cwd,
   output,
   revision,
+  analysis,
   apiUrl,
   fetchFunction,
   fileSystem,
-  createTemporaryId,
   createRequestSignal,
-  analysisSleep,
-  analysisNow,
+  throwIfStopped,
   compilationSleep,
   compilationNow,
   onProgress = () => {},
-  push = pushPlan,
   readStatus = readPlanStatus,
   compile = compileAndDownload,
 }) {
-  const reviewed = reviewedSources(cwd, revision);
-  if (reviewed)
-    resolveApiUrl(apiUrl, readPlanState({ cwd, fileSystem }).api_url);
   const outputTarget = prepareCompilationOutputTarget({ cwd, output });
   try {
-    const prepared = await preparePlan({
-      cwd,
-      reviewedDigest: reviewed?.planSha256,
-      holdsRootReservation: typeof outputTarget !== "string",
-      apiUrl,
-      fetchFunction,
-      fileSystem,
-      createTemporaryId,
-      createRequestSignal,
-      analysisSleep,
-      analysisNow,
-      onProgress,
-      push,
-      readStatus,
-    });
-    const body = prepared.status.body;
-
+    const state = readPlanState({ cwd, fileSystem });
+    resolveApiUrl(apiUrl, state.api_url);
+    if (!state.foundation_plan_etag) {
+      throw new PlanStatusNotPushedError("Publish the Plan before review.");
+    }
+    const publishedDigest = etagDigest(state.foundation_plan_etag);
+    if (publishedDigest === null) {
+      throw new CompilationLocalStateError(
+        "The saved ETag cannot identify the published Plan.",
+      );
+    }
+    onProgress({ phase: "analysis", status: "waiting" });
+    let status;
+    try {
+      status = await readStatus({
+        cwd,
+        fetchFunction,
+        fileSystem,
+        createRequestSignal,
+        throwIfStopped,
+      });
+    } catch (error) {
+      if (error instanceof FirstDraftNetworkError) {
+        throw new PlanCompileAnalysisUnavailableError(error.status);
+      }
+      if (error instanceof FirstDraftProtocolError) {
+        throw new PlanCompileAnalysisInvalidError(error.status);
+      }
+      throw error;
+    }
+    if ("responseKind" in status)
+      throw new PlanCompileAnalysisRejectedError(status);
+    const body = status.body;
+    if (
+      body.project.id !== state.project_id ||
+      body.project.revision?.id !== revision ||
+      body.analysis.id !== analysis ||
+      body.analysis.head_source_sha256 !== publishedDigest
+    ) {
+      throw new PlanStatusChangedError(body);
+    }
+    if (body.analysis.status !== "valid") {
+      throw new PlanCompileAnalysisNotValidError(body);
+    }
+    onProgress({ phase: "analysis", status: "valid" });
+    const hasScreens = body.project.revision.has_screens;
+    const reviewed = hasScreens ? reviewedSources(cwd, revision) : undefined;
+    if (reviewed && reviewed.planSha256 !== body.analysis.head_source_sha256) {
+      throw new PlanStatusChangedError(body);
+    }
     return await compile({
       cwd,
-      ...(reviewed ? { revision, screenFiles: reviewed.files } : {}),
-      expectedEtag: prepared.etag,
+      screenFiles: reviewed?.files,
+      expectedEtag: state.foundation_plan_etag,
       expected: {
         projectId: body.project.id,
         graphVersion: body.project.graph_version,
         headSourceSha256: body.analysis.head_source_sha256,
-        analysisRunId: body.analysis.id,
+        revisionId: revision,
+        analysisRunId: analysis,
+        hasScreens,
         compilerRelease: body.analysis.compiler_release,
         target: body.analysis.target,
       },
@@ -155,90 +167,4 @@ export async function compilePlanToDirectory({
   } finally {
     releaseCompilationOutputTarget(outputTarget);
   }
-}
-
-/**
- * @param {CompilePlanOptions} options
- */
-async function preparePlan({
-  cwd,
-  reviewedDigest,
-  holdsRootReservation,
-  apiUrl,
-  fetchFunction,
-  fileSystem,
-  createTemporaryId,
-  createRequestSignal,
-  analysisSleep,
-  analysisNow,
-  onProgress = () => {},
-  push = pushPlan,
-  readStatus = readPlanStatus,
-}) {
-  let acceptedGraphVersion;
-  let acceptedHeadSourceSha256 = reviewedDigest;
-  let etag;
-  if (reviewedDigest) {
-    etag = '"sha256:' + reviewedDigest + '"';
-  } else {
-    const pushed = await push({
-      cwd,
-      holdsRootReservation,
-      apiUrl,
-      fetchFunction,
-      fileSystem,
-      createTemporaryId,
-      createRequestSignal,
-    });
-    if (!("outcome" in pushed)) {
-      throw new PlanCompilePushRejectedError(pushed);
-    }
-    acceptedGraphVersion = /** @type {{graph_version: number}} */ (
-      pushed.body.project
-    ).graph_version;
-    acceptedHeadSourceSha256 = /** @type {{source_sha256: string}} */ (
-      pushed.body.foundation_plan
-    ).source_sha256;
-
-    etag = pushed.etag;
-  }
-  let status;
-  onProgress({ phase: "analysis", status: "waiting" });
-  try {
-    status = await readStatus({
-      cwd,
-      wait: true,
-      expectedGraphVersion: acceptedGraphVersion,
-      fetchFunction,
-      fileSystem,
-      createRequestSignal,
-      sleep: analysisSleep,
-      now: analysisNow,
-    });
-  } catch (error) {
-    if (error instanceof PlanPushNetworkError) {
-      throw new PlanCompileAnalysisUnavailableError(error.status);
-    }
-    if (error instanceof PlanPushProtocolError) {
-      throw new PlanCompileAnalysisInvalidError(error.status);
-    }
-    throw error;
-  }
-  if ("responseKind" in status) {
-    throw new PlanCompileAnalysisRejectedError(status);
-  }
-  if (
-    (acceptedGraphVersion !== undefined &&
-      (status.body.project.graph_version !== acceptedGraphVersion ||
-        status.body.analysis.graph_version !== acceptedGraphVersion)) ||
-    status.body.analysis.head_source_sha256 !== acceptedHeadSourceSha256
-  ) {
-    throw new PlanStatusChangedError(status.body);
-  }
-  if (status.body.analysis.status !== "valid") {
-    throw new PlanCompileAnalysisNotValidError(status.body);
-  }
-  onProgress({ phase: "analysis", status: "valid" });
-
-  return { etag, status };
 }

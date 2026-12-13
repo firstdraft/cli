@@ -615,6 +615,15 @@ async function exercisePackedCompilation(projectDirectory) {
   const projectId = "01900000-0000-7000-8000-000000000901";
   const compilationId = "01900000-0000-7000-8000-000000000902";
   const analysisId = "01900000-0000-7000-8000-000000000903";
+  const revisionId = "01900000-0000-7000-8000-000000000904";
+  const compile = [
+    "plan",
+    "compile",
+    "--revision",
+    revisionId,
+    "--analysis",
+    analysisId,
+  ];
   const plan = readFileSync(
     path.join(projectDirectory, ".firstdraft", "foundation-plan.json"),
   );
@@ -708,6 +717,7 @@ async function exercisePackedCompilation(projectDirectory) {
     project: { id: projectId, graph_version: 1 },
     compilation: {
       id: compilationId,
+      revision_id: revisionId,
       analysis_run_id: analysisId,
       graph_version: 1,
       head_source_sha256: headSha256,
@@ -737,7 +747,11 @@ async function exercisePackedCompilation(projectDirectory) {
     },
   };
   const analysis = {
-    project: { id: projectId, graph_version: 1 },
+    project: {
+      id: projectId,
+      graph_version: 1,
+      revision: { id: revisionId, has_screens: false },
+    },
     analysis: {
       id: analysisId,
       graph_version: 1,
@@ -820,7 +834,7 @@ async function exercisePackedCompilation(projectDirectory) {
     item: { id: itemId, owner_asked_at: "2026-11-25T10:00:00Z" },
   };
   const seen = {
-    plan: false,
+    publications: 0,
     analysis: false,
     compilationStarts: 0,
     status: false,
@@ -839,7 +853,7 @@ async function exercisePackedCompilation(projectDirectory) {
     ) {
       assert.deepEqual(requestBody, plan);
       assert.equal(request.headers["if-match"], `"sha256:${headSha256}"`);
-      seen.plan = true;
+      seen.publications += 1;
       respondJson(
         response,
         200,
@@ -869,6 +883,9 @@ async function exercisePackedCompilation(projectDirectory) {
     ) {
       assert.equal(request.headers["if-match"], `"sha256:${headSha256}"`);
       assert.equal(requestBody.byteLength, 0);
+      assert.equal(request.headers["firstdraft-revision"], revisionId);
+      assert.equal(request.headers["firstdraft-analysis-run"], analysisId);
+      assert.equal(request.headers["firstdraft-screen-revision"], undefined);
       seen.compilationStarts += 1;
       respondJson(response, 202, compilation, { Location: statusPath });
       return;
@@ -976,15 +993,27 @@ async function exercisePackedCompilation(projectDirectory) {
       { mode: 0o600 },
     );
 
+    const pushed = await spawnPackedCliAsync(
+      ["plan", "push"],
+      projectDirectory,
+    );
+    assert.equal(pushed.status, 0, pushed.stderr);
+    const reviewed = await spawnPackedCliAsync(
+      ["plan", "status", "--wait"],
+      projectDirectory,
+    );
+    assert.equal(reviewed.status, 0, reviewed.stderr);
+    assert.deepEqual(JSON.parse(reviewed.stdout), analysis);
+
     const directOutput = path.join(projectDirectory, "application");
     const direct = await spawnPackedCliAsync(
-      ["plan", "compile", "--output", directOutput],
+      [...compile, "--output", directOutput],
       projectDirectory,
     );
     assert.equal(direct.status, 0);
     assert.equal(
       direct.stderr,
-      `First Draft: Analyzing Foundation Plan...
+      `First Draft: Checking the approved Revision and Analysis...
 First Draft: Foundation Plan analysis valid.
 First Draft: Compiling application...
 First Draft: Application compiled.
@@ -1070,10 +1099,7 @@ First Draft: Application compiled.
       );
     }
 
-    const rootOutput = await spawnPackedCliAsync(
-      ["plan", "compile"],
-      projectDirectory,
-    );
+    const rootOutput = await spawnPackedCliAsync(compile, projectDirectory);
     const expectedCompilationStarts = process.platform === "win32" ? 1 : 2;
 
     if (process.platform === "win32") {
@@ -1088,7 +1114,7 @@ First Draft: Application compiled.
       assert.equal(rootOutput.status, 0);
       assert.equal(
         rootOutput.stderr,
-        `First Draft: Analyzing Foundation Plan...
+        `First Draft: Checking the approved Revision and Analysis...
 First Draft: Foundation Plan analysis valid.
 First Draft: Compiling application...
 First Draft: Application compiled.
@@ -1160,7 +1186,7 @@ First Draft: Application compiled.
     }
 
     assert.deepEqual(seen, {
-      plan: true,
+      publications: 1,
       analysis: true,
       compilationStarts: expectedCompilationStarts,
       status: true,

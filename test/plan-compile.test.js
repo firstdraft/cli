@@ -26,6 +26,15 @@ import { ROOT_TRANSACTION_NAME } from "../src/root-output.js";
 const PROJECT_ID = "01900000-0000-7000-8000-000000002001";
 const ANALYSIS_ID = "01900000-0000-7000-8000-000000002002";
 const STALE_ANALYSIS_ID = "01900000-0000-7000-8000-000000002005";
+const REVISION_ID = "01900000-0000-7000-8000-000000002011";
+const COMPILE = [
+  "plan",
+  "compile",
+  "--revision",
+  REVISION_ID,
+  "--analysis",
+  ANALYSIS_ID,
+];
 const COMPILATION_ID = "01900000-0000-7000-8000-000000002003";
 const API_TOKEN = `fd_${"a".repeat(43)}`;
 const PLAN_SOURCE = Buffer.from(
@@ -43,35 +52,36 @@ const TARGET = { id: "rails", profile: RAILS_TARGET_PROFILE };
 const PLAN_COMPILE_HELP = `First Draft CLI
 
 Usage:
-  firstdraft plan compile
-  firstdraft plan compile --revision <approved-screen-revision>
-  firstdraft plan compile --output <absent-directory|.>
+  firstdraft plan compile --revision <uuid> --analysis <uuid> [--output <absent-directory|.>]
 
 Options:
-      --staging                      Use staging; reject a different saved origin
+      --revision <uuid>              Approved Project Revision ID
+      --analysis <uuid>              Approved Analysis run ID
       --output <absent-directory|.>  Materialize here (default: .)
-      --revision <approved-id>       Compile the approved screen revision
+      --staging                      Use staging; reject a different saved origin
   -h, --help                         Show help
 
 Environment:
   FIRSTDRAFT_API_TOKEN          Authenticate production or custom API origins
   FIRSTDRAFT_STAGING_API_TOKEN  Authenticate staging.firstdraft.com
-  FIRSTDRAFT_API_URL            Override the initial API origin
+  FIRSTDRAFT_API_URL            Must match the saved API origin when set
 
-In a Plan-only Project, the command pushes the exact local Plan. With --revision,
-it verifies the local sources against the published review. Both paths require
-a valid analysis of the accepted Plan. By default the command materializes the
-verified application in the current directory, preserving existing root material
-under .firstdraft/design. --output can select another absent directory.
-Progress is written to stderr.
+Publish first with plan push or screens publish. Run plan status --wait.
+Show the owner project.revision.id and analysis.id with the reviewed work.
+After approval, pass those exact IDs, including for a Plan without Screens.
+Compile checks the local Plan and any selected Screens. It never publishes
+edits or switches to a newer pair. Default output preserves existing files
+under .firstdraft/design. Progress is written to stderr.
 `;
 
-test("staging compilation keeps its own credential through push, analysis, start, and artifact", async (context) => {
-  const cwd = localDirectory(context, PLAN_SOURCE);
+test("staging compilation keeps its own credential through analysis, start, and artifact", async (context) => {
+  const cwd = localDirectory(context, PLAN_SOURCE, {
+    api_url: "https://staging.firstdraft.com",
+    foundation_plan_etag: ETAG,
+  });
   const artifact = directArtifactFixture();
   const token = "canary-staging-token";
   const responses = [
-    jsonResponse(acceptedPlanBody(), 201, { ETag: ETAG }),
     jsonResponse(analysisBody("valid")),
     jsonResponse(directCompilationBody("succeeded", artifact), 202, {
       Location: directCompilationPath(),
@@ -86,7 +96,7 @@ test("staging compilation keeps its own credential through push, analysis, start
     }),
   ];
   const result = await invoke(
-    ["plan", "compile", "--staging", "--output", "application"],
+    [...COMPILE, "--staging", "--output", "application"],
     {
       cwd,
       stagingApiToken: token,
@@ -117,7 +127,7 @@ test("staging compilation keeps its own credential through push, analysis, start
   assert.doesNotMatch(result.stdout + result.stderr, /canary/);
 });
 
-test("plan compile --output submits exact bytes and completes the HTTP journey", async (context) => {
+test("plan compile --output pins both IDs without publishing in the HTTP journey", async (context) => {
   /** @type {{method: string | undefined, url: string | undefined, headers: import("node:http").IncomingHttpHeaders, body: Buffer}[]} */
   const requests = [];
   const artifact = directArtifactFixture();
@@ -131,10 +141,6 @@ test("plan compile --output submits exact bytes and completes the HTTP journey",
       body,
     });
 
-    if (request.method === "PUT" && request.url === planPath()) {
-      respondJson(response, 201, acceptedPlanBody(), { ETag: ETAG });
-      return;
-    }
     if (request.method === "GET" && request.url === analysisPath()) {
       respondJson(response, 200, analysisBody("valid"));
       return;
@@ -172,21 +178,20 @@ test("plan compile --output submits exact bytes and completes the HTTP journey",
     response.writeHead(404).end();
   });
   const apiUrl = await listen(context, server);
-  const cwd = localDirectory(context, PLAN_SOURCE);
-  const result = await invoke(
-    ["plan", "compile", "--output", "./application"],
-    {
-      cwd,
-      apiUrl,
-      compilationSleep: async () => {},
-    },
-  );
+  const cwd = localDirectory(context, PLAN_SOURCE, {
+    api_url: apiUrl,
+    foundation_plan_etag: ETAG,
+  });
+  const result = await invoke([...COMPILE, "--output", "./application"], {
+    cwd,
+    apiUrl,
+    compilationSleep: async () => {},
+  });
 
   assert.equal(result.status, 0);
   assert.deepEqual(
     requests.map(({ method, url }) => [method, url]),
     [
-      ["PUT", planPath()],
       ["GET", analysisPath()],
       ["POST", compilationCollectionPath()],
       ["GET", directCompilationPath()],
@@ -194,10 +199,11 @@ test("plan compile --output submits exact bytes and completes the HTTP journey",
       ["GET", directArtifactPath()],
     ],
   );
-  assert.deepEqual(requests[0]?.body, PLAN_SOURCE);
-  assert.equal(requests[0]?.headers["if-none-match"], "*");
-  assert.equal(requests[2]?.body.byteLength, 0);
-  assert.equal(requests[2]?.headers["if-match"], ETAG);
+  assert.equal(requests[1]?.body.byteLength, 0);
+  assert.equal(requests[1]?.headers["if-match"], ETAG);
+  assert.equal(requests[1]?.headers["firstdraft-revision"], REVISION_ID);
+  assert.equal(requests[1]?.headers["firstdraft-analysis-run"], ANALYSIS_ID);
+  assert.equal(requests[1]?.headers["firstdraft-screen-revision"], undefined);
   assert(
     requests.every(
       ({ headers }) => headers.authorization === `Bearer ${API_TOKEN}`,
@@ -205,6 +211,8 @@ test("plan compile --output submits exact bytes and completes the HTTP journey",
   );
   const printed = JSON.parse(result.stdout);
   assert.equal(printed.compilation.id, COMPILATION_ID);
+  assert.equal(printed.compilation.revision_id, REVISION_ID);
+  assert.equal(printed.compilation.analysis_run_id, ANALYSIS_ID);
   assert.equal(printed.compilation.status, "succeeded");
   assert.equal(printed.output.path, path.join(cwd, "application"));
   assert.equal(
@@ -228,11 +236,11 @@ test("plan compile --output submits exact bytes and completes the HTTP journey",
   );
   assert.equal(
     result.stderr,
-    `First Draft: Analyzing Foundation Plan...\nFirst Draft: Foundation Plan analysis valid.\nFirst Draft: Compiling application...\nFirst Draft: Application compiled.\n`,
+    `First Draft: Checking the approved Revision and Analysis...\nFirst Draft: Foundation Plan analysis valid.\nFirst Draft: Compiling application...\nFirst Draft: Application compiled.\n`,
   );
 });
 
-test("plan compile --output pushes, waits for valid analysis, then compiles", async (context) => {
+test("plan compile --output checks a valid analysis before compiling", async (context) => {
   const cwd = localDirectory(context, PLAN_SOURCE, {
     api_url: "https://api.example.test",
     foundation_plan_etag: ETAG,
@@ -249,45 +257,40 @@ test("plan compile --output pushes, waits for valid analysis, then compiles", as
       manifest_sha256: "9".repeat(64),
     },
   };
-  const result = await invoke(
-    ["plan", "compile", "--output", "./application"],
-    {
-      cwd,
-      planCompilePush: async () => {
-        order.push("push");
-        return successfulPush();
-      },
-      planCompileReadStatus: async () => {
-        order.push("analysis");
-        return { status: 200, body: analysisBody("valid") };
-      },
-      planCompileDownload: async (
-        /** @type {{expectedEtag: string, expected: Record<string, unknown>, output: string, onProgress: (progress: unknown) => void}} */ options,
-      ) => {
-        order.push("compilation");
-        assert.equal(options.expectedEtag, ETAG);
-        assert.deepEqual(options.expected, {
-          projectId: PROJECT_ID,
-          graphVersion: 1,
-          headSourceSha256: HEAD_SHA256,
-          analysisRunId: ANALYSIS_ID,
-          compilerRelease: COMPILER_RELEASE,
-          target: TARGET,
-        });
-        assert.equal(options.output, "./application");
-        options.onProgress({ phase: "compilation", status: "waiting" });
-        options.onProgress({ phase: "compilation", status: "succeeded" });
-        return directResult;
-      },
+  const result = await invoke([...COMPILE, "--output", "./application"], {
+    cwd,
+    planCompileReadStatus: async () => {
+      order.push("analysis");
+      return { status: 200, body: analysisBody("valid") };
     },
-  );
+    planCompileDownload: async (
+      /** @type {{expectedEtag: string, expected: Record<string, unknown>, output: string, onProgress: (progress: unknown) => void}} */ options,
+    ) => {
+      order.push("compilation");
+      assert.equal(options.expectedEtag, ETAG);
+      assert.deepEqual(options.expected, {
+        projectId: PROJECT_ID,
+        graphVersion: 1,
+        headSourceSha256: HEAD_SHA256,
+        revisionId: REVISION_ID,
+        hasScreens: false,
+        analysisRunId: ANALYSIS_ID,
+        compilerRelease: COMPILER_RELEASE,
+        target: TARGET,
+      });
+      assert.equal(options.output, "./application");
+      options.onProgress({ phase: "compilation", status: "waiting" });
+      options.onProgress({ phase: "compilation", status: "succeeded" });
+      return directResult;
+    },
+  });
 
   assert.equal(result.status, 0);
-  assert.deepEqual(order, ["push", "analysis", "compilation"]);
+  assert.deepEqual(order, ["analysis", "compilation"]);
   assert.deepEqual(JSON.parse(result.stdout), directResult);
   assert.equal(
     result.stderr,
-    `First Draft: Analyzing Foundation Plan...\nFirst Draft: Foundation Plan analysis valid.\nFirst Draft: Compiling application...\nFirst Draft: Application compiled.\n`,
+    `First Draft: Checking the approved Revision and Analysis...\nFirst Draft: Foundation Plan analysis valid.\nFirst Draft: Compiling application...\nFirst Draft: Application compiled.\n`,
   );
 });
 
@@ -303,29 +306,25 @@ test("a Compilation record that cannot be written leaves the result and says so"
     compilation: { id: COMPILATION_ID, status: "succeeded" },
     output: { path: path.join(cwd, "application"), file_count: 1 },
   };
-  const result = await invoke(
-    ["plan", "compile", "--output", "./application"],
-    {
-      cwd,
-      planCompilePush: async () => successfulPush(),
-      planCompileReadStatus: async () => ({
-        status: 200,
-        body: analysisBody("valid"),
-      }),
-      planCompileDownload: async () => directResult,
-    },
-  );
+  const result = await invoke([...COMPILE, "--output", "./application"], {
+    cwd,
+    planCompileReadStatus: async () => ({
+      status: 200,
+      body: analysisBody("valid"),
+    }),
+    planCompileDownload: async () => directResult,
+  });
 
   assert.equal(result.status, 0);
   assert.deepEqual(JSON.parse(result.stdout), directResult);
   assert.equal(
     result.stderr,
-    `First Draft: Analyzing Foundation Plan...\nFirst Draft: Foundation Plan analysis valid.\n` +
+    `First Draft: Checking the approved Revision and Analysis...\nFirst Draft: Foundation Plan analysis valid.\n` +
       `First Draft: the code is in place, but the CLI could not record Compilation ${COMPILATION_ID}, so later reports and notes may name an earlier Compilation or none. Name it in each: put it right after 'report progress' or 'report failure', and pass it with --compilation-id to a note about generated code.\n`,
   );
 });
 
-test("plan compile root output locks before push and releases after invalid analysis", async (context) => {
+test("plan compile root output locks before checking status and releases after invalid analysis", async (context) => {
   if (process.platform === "win32") return context.skip();
   const cwd = localDirectory(context, PLAN_SOURCE, {
     api_url: "https://api.example.test",
@@ -333,16 +332,12 @@ test("plan compile root output locks before push and releases after invalid anal
   });
   writeFileSync(path.join(cwd, "notes.md"), "design notes\n");
   let compilations = 0;
-  const result = await invoke(["plan", "compile", "--output", "."], {
+  const result = await invoke([...COMPILE, "--output", "."], {
     cwd,
-    fetchFunction: async () => {
+    planCompileReadStatus: async () => {
       assert.equal(existsSync(path.join(cwd, ROOT_TRANSACTION_NAME)), true);
-      return jsonResponse(acceptedPlanBody(), 200, { ETag: ETAG });
+      return { status: 200, body: analysisBody("issues_found") };
     },
-    planCompileReadStatus: async () => ({
-      status: 200,
-      body: analysisBody("invalid"),
-    }),
     planCompileDownload: async () => {
       compilations += 1;
       throw new Error("Compilation must remain untouched");
@@ -369,9 +364,8 @@ for (const outputArgs of [[], ["--output", "."]]) {
     const artifact = directArtifactFixture(true);
     /** @type {{input: string | URL | Request, init: RequestInit}[]} */
     const calls = [];
-    const result = await invoke(["plan", "compile", ...outputArgs], {
+    const result = await invoke([...COMPILE, ...outputArgs], {
       cwd,
-      planCompilePush: successfulPush,
       planCompileReadStatus: async () => ({
         status: 200,
         body: analysisBody("valid"),
@@ -445,23 +439,20 @@ for (const outputArgs of [[], ["--output", "."]]) {
   });
 }
 
-test("plan compile --output rejects an existing destination before Plan mutation", async (context) => {
-  const cwd = localDirectory(context, PLAN_SOURCE);
-  mkdirSync(path.join(cwd, "application"));
-  let pushes = 0;
-  const result = await invoke(
-    ["plan", "compile", "--output", "./application"],
-    {
+test("Compile requires a prior publication, including in a reserved Project", async (context) => {
+  for (const state of [
+    {},
+    { api_url: "https://api.example.test", reserved: true },
+  ]) {
+    const cwd = localDirectory(context, PLAN_SOURCE, state);
+    const result = await invoke([...COMPILE, "--output", "application"], {
       cwd,
-      planCompilePush: async () => {
-        pushes += 1;
-        throw new Error("Plan push must remain untouched");
-      },
-    },
-  );
-
-  assertHandledFailure(result, "invalid_output_path", 2);
-  assert.equal(pushes, 0);
+      fetchFunction: async () =>
+        assert.fail("an unpublished Plan must stay local"),
+    });
+    assertHandledFailure(result, "project_not_pushed");
+    assert.equal(existsSync(path.join(cwd, "application")), false);
+  }
 });
 
 test("plan compile rechecks an absent destination after analysis", async (context) => {
@@ -470,10 +461,6 @@ test("plan compile rechecks an absent destination after analysis", async (contex
   let compilationStarts = 0;
   const server = createServer(async (request, response) => {
     await readRequestBody(request);
-    if (request.method === "PUT" && request.url === planPath()) {
-      respondJson(response, 201, acceptedPlanBody(), { ETag: ETAG });
-      return;
-    }
     if (request.method === "GET" && request.url === analysisPath()) {
       assert(cwd);
       mkdirSync(path.join(cwd, "application"));
@@ -489,12 +476,15 @@ test("plan compile rechecks an absent destination after analysis", async (contex
     response.writeHead(500).end();
   });
   const apiUrl = await listen(context, server);
-  cwd = localDirectory(context, PLAN_SOURCE);
+  cwd = localDirectory(context, PLAN_SOURCE, {
+    api_url: apiUrl,
+    foundation_plan_etag: ETAG,
+  });
 
-  const result = await invoke(
-    ["plan", "compile", "--output", "./application"],
-    { cwd, apiUrl },
-  );
+  const result = await invoke([...COMPILE, "--output", "./application"], {
+    cwd,
+    apiUrl,
+  });
 
   assertHandledFailure(result, "invalid_output_path", 2);
   assert.equal(errorEnvelope(result.stderr).reason, "destination_exists");
@@ -507,10 +497,6 @@ test("plan compile --output rechecks local Plan bytes before starting work", asy
   let compilationStarts = 0;
   const server = createServer(async (request, response) => {
     await readRequestBody(request);
-    if (request.method === "PUT" && request.url === planPath()) {
-      respondJson(response, 201, acceptedPlanBody(), { ETag: ETAG });
-      return;
-    }
     if (request.method === "GET" && request.url === analysisPath()) {
       assert(cwd);
       writeFileSync(planFilePath(cwd), Buffer.from('{"changed":true}\n'));
@@ -526,16 +512,71 @@ test("plan compile --output rechecks local Plan bytes before starting work", asy
     response.writeHead(500).end();
   });
   const apiUrl = await listen(context, server);
-  cwd = localDirectory(context, PLAN_SOURCE);
+  cwd = localDirectory(context, PLAN_SOURCE, {
+    api_url: apiUrl,
+    foundation_plan_etag: ETAG,
+  });
   const output = path.join(cwd, "application");
-  const result = await invoke(
-    ["plan", "compile", "--output", "./application"],
-    { cwd, apiUrl },
-  );
+  const result = await invoke([...COMPILE, "--output", "./application"], {
+    cwd,
+    apiUrl,
+  });
 
   assertHandledFailure(result, "local_plan_changed");
   assert.equal(compilationStarts, 0);
   assert.equal(existsSync(output), false);
+});
+
+test("an opaque ETag cannot identify the published Plan", async (context) => {
+  const cwd = localDirectory(context, PLAN_SOURCE, {
+    api_url: "https://api.example.test",
+    foundation_plan_etag: '"opaque"',
+  });
+  const result = await invoke([...COMPILE, "--output", "application"], {
+    cwd,
+    fetchFunction: async () =>
+      assert.fail("an invalid saved ETag cannot start a request"),
+  });
+  assertHandledFailure(result, "invalid_configuration", 2);
+});
+
+test("a mismatched or unpinned 202 cannot authorize polling or output", async (context) => {
+  for (const change of [
+    { revision_id: undefined },
+    { revision_id: null },
+    { revision_id: COMPILATION_ID },
+    { analysis_run_id: STALE_ANALYSIS_ID },
+    { screen_revision_id: REVISION_ID },
+  ]) {
+    const cwd = localDirectory(context, PLAN_SOURCE, {
+      api_url: "https://api.example.test",
+      foundation_plan_etag: ETAG,
+    });
+    const started = directCompilationBody("queued");
+    /** @type {{input:string|URL|Request,init:RequestInit}[]} */
+    const calls = [];
+    const result = await invoke([...COMPILE, "--output", "application"], {
+      cwd,
+      fetchFunction: sequenceFetch(
+        [
+          jsonResponse(analysisBody("valid")),
+          jsonResponse(
+            { ...started, compilation: { ...started.compilation, ...change } },
+            202,
+            { Location: directCompilationPath() },
+          ),
+        ],
+        calls,
+      ),
+    });
+    assertHandledFailure(result, "request_outcome_unknown");
+    assert.equal(errorEnvelope(result.stderr).phase, "compilation");
+    assert.deepEqual(
+      calls.map((call) => call.init.method),
+      ["GET", "POST"],
+    );
+    assert.equal(existsSync(path.join(cwd, "application")), false);
+  }
 });
 
 test("plan compile --output never retries an ambiguous Compilation start", async (context) => {
@@ -544,21 +585,17 @@ test("plan compile --output never retries an ambiguous Compilation start", async
     foundation_plan_etag: ETAG,
   });
   let requests = 0;
-  const result = await invoke(
-    ["plan", "compile", "--output", "./application"],
-    {
-      cwd,
-      planCompilePush: successfulPush,
-      planCompileReadStatus: async () => ({
-        status: 200,
-        body: analysisBody("valid"),
-      }),
-      fetchFunction: async () => {
-        requests += 1;
-        throw new Error("network failure");
-      },
+  const result = await invoke([...COMPILE, "--output", "./application"], {
+    cwd,
+    planCompileReadStatus: async () => ({
+      status: 200,
+      body: analysisBody("valid"),
+    }),
+    fetchFunction: async () => {
+      requests += 1;
+      throw new Error("network failure");
     },
-  );
+  });
 
   assertHandledFailure(result, "request_outcome_unknown");
   assert.equal(errorEnvelope(result.stderr).phase, "compilation");
@@ -599,6 +636,18 @@ test("direct Compilation start maps rejection and ambiguity without retrying", a
       status: 401,
       responseCode: "authentication_required",
     },
+    ...[
+      { status: 400, code: "invalid_precondition" },
+      { status: 428, code: "precondition_required" },
+      { status: 412, code: "precondition_failed" },
+      { status: 412, code: "screen_review_changed" },
+    ].map(({ status, code }) => ({
+      name: code,
+      response: problemResponse(status, code, "Check the approved inputs."),
+      error: "compilation_start_rejected",
+      status,
+      responseCode: code,
+    })),
     {
       name: "validated client rejection",
       response: problemResponse(422, "compilation_rejected", "Fix the Plan."),
@@ -615,18 +664,14 @@ test("direct Compilation start maps rejection and ambiguity without retrying", a
     });
     /** @type {unknown[]} */
     const calls = [];
-    const result = await invoke(
-      ["plan", "compile", "--output", "./application"],
-      {
-        cwd,
-        planCompilePush: successfulPush,
-        planCompileReadStatus: async () => ({
-          status: 200,
-          body: analysisBody("valid"),
-        }),
-        fetchFunction: sequenceFetch([example.response], calls),
-      },
-    );
+    const result = await invoke([...COMPILE, "--output", "./application"], {
+      cwd,
+      planCompileReadStatus: async () => ({
+        status: 200,
+        body: analysisBody("valid"),
+      }),
+      fetchFunction: sequenceFetch([example.response], calls),
+    });
 
     const envelope = errorEnvelope(result.stderr);
     assert.equal(result.status, 1, example.name);
@@ -638,6 +683,8 @@ test("direct Compilation start maps rejection and ambiguity without retrying", a
     );
     assert.equal(envelope.status, example.status, example.name);
     assert.equal(calls.length, 1, example.name);
+    if (example.status === 412)
+      assert.match(envelope.detail, /approval for the exact pair/);
     if (example.error === "request_outcome_unknown") {
       assert.equal(envelope.phase, "compilation", example.name);
     }
@@ -749,27 +796,23 @@ test("post-start failures retain one recoverable Compilation identity", async (c
     /** @type {unknown[]} */
     const calls = [];
     const next = () => example.response(output);
-    const result = await invoke(
-      ["plan", "compile", "--output", "./application"],
-      {
-        cwd,
-        planCompilePush: successfulPush,
-        planCompileReadStatus: async () => ({
-          status: 200,
-          body: analysisBody("valid"),
-        }),
-        fetchFunction: sequenceFetch(
-          [
-            jsonResponse(example.initial, 202, {
-              Location: directCompilationPath(),
-            }),
-            next,
-          ],
-          calls,
-        ),
-        compilationSleep: async () => {},
-      },
-    );
+    const result = await invoke([...COMPILE, "--output", "./application"], {
+      cwd,
+      planCompileReadStatus: async () => ({
+        status: 200,
+        body: analysisBody("valid"),
+      }),
+      fetchFunction: sequenceFetch(
+        [
+          jsonResponse(example.initial, 202, {
+            Location: directCompilationPath(),
+          }),
+          next,
+        ],
+        calls,
+      ),
+      compilationSleep: async () => {},
+    });
 
     const envelope = errorEnvelope(result.stderr);
     assert.equal(result.status, 1, example.name);
@@ -806,29 +849,25 @@ test("direct Compilation timeout names read-only retained-ID recovery", async (c
   /** @type {unknown[]} */
   const calls = [];
   let now = 0;
-  const result = await invoke(
-    ["plan", "compile", "--output", "./application"],
-    {
-      cwd,
-      planCompilePush: successfulPush,
-      planCompileReadStatus: async () => ({
-        status: 200,
-        body: analysisBody("valid"),
-      }),
-      fetchFunction: sequenceFetch(
-        [
-          jsonResponse(queued, 202, {
-            Location: directCompilationPath(),
-          }),
-        ],
-        calls,
-      ),
-      compilationNow: () => now,
-      compilationSleep: async () => {
-        now = 600_000;
-      },
+  const result = await invoke([...COMPILE, "--output", "./application"], {
+    cwd,
+    planCompileReadStatus: async () => ({
+      status: 200,
+      body: analysisBody("valid"),
+    }),
+    fetchFunction: sequenceFetch(
+      [
+        jsonResponse(queued, 202, {
+          Location: directCompilationPath(),
+        }),
+      ],
+      calls,
+    ),
+    compilationNow: () => now,
+    compilationSleep: async () => {
+      now = 600_000;
     },
-  );
+  });
 
   assertHandledFailure(result, "compilation_wait_timed_out");
   const envelope = errorEnvelope(result.stderr);
@@ -839,39 +878,57 @@ test("direct Compilation timeout names read-only retained-ID recovery", async (c
   assert.equal(calls.length, 1);
 });
 
-test("plan compile waits past a terminal analysis for the prior graph version", async (context) => {
+test("Compile does not wait for an unfinished Analysis to become reviewable", async (context) => {
   const cwd = localDirectory(context, PLAN_SOURCE, {
     api_url: "https://api.example.test",
     foundation_plan_etag: ETAG,
   });
-  /** @type {unknown[]} */
+  const processing = analysisBody("processing");
+  /** @type {{input:string|URL|Request,init:RequestInit}[]} */
   const calls = [];
-  let compilations = 0;
-  const result = await invoke(["plan", "compile", "--output", "application"], {
+  const result = await invoke([...COMPILE, "--output", "application"], {
     cwd,
-    planCompilePush: async () => ({
-      status: 200,
-      etag: ETAG,
-      outcome: "updated",
-      body: acceptedPlanBody(2),
-    }),
-    fetchFunction: sequenceFetch(
-      [
-        jsonResponse(analysisBody("valid", 1, STALE_ANALYSIS_ID)),
-        jsonResponse(analysisBody("valid", 2, ANALYSIS_ID)),
-      ],
-      calls,
-    ),
-    planCompileSleep: async () => {},
-    planCompileDownload: async () => {
-      compilations += 1;
-      return compiledResult(cwd);
-    },
+    fetchFunction: sequenceFetch([jsonResponse(processing)], calls),
   });
+  assertHandledFailure(result, "plan_not_valid");
+  assert.deepEqual(errorEnvelope(result.stderr).current, processing);
+  assert.deepEqual(
+    calls.map((call) => call.init.method),
+    ["GET"],
+  );
+});
 
-  assert.equal(result.status, 0);
-  assert.equal(calls.length, 2);
-  assert.equal(compilations, 1);
+test("Compile refuses a stale or missing approved pair without following a replacement", async (context) => {
+  const cwd = localDirectory(context, PLAN_SOURCE, {
+    api_url: "https://api.example.test",
+    foundation_plan_etag: ETAG,
+  });
+  const current = analysisBody("valid");
+  for (const body of [
+    analysisBody("valid", 1, STALE_ANALYSIS_ID),
+    {
+      ...current,
+      project: {
+        ...current.project,
+        revision: { id: COMPILATION_ID, has_screens: false },
+      },
+    },
+    { ...current, project: { ...current.project, revision: null } },
+  ]) {
+    /** @type {{input:string|URL|Request,init:RequestInit}[]} */
+    const calls = [];
+    const result = await invoke([...COMPILE, "--output", "application"], {
+      cwd,
+      fetchFunction: sequenceFetch([jsonResponse(body)], calls),
+    });
+    assertHandledFailure(result, "analysis_changed");
+    assert.deepEqual(errorEnvelope(result.stderr).current, body);
+    assert.deepEqual(
+      calls.map((c) => c.init.method),
+      ["GET"],
+    );
+    assert.equal(existsSync(path.join(cwd, "application")), false);
+  }
 });
 
 test("plan compile rejects an older Head at the accepted graph version", async (context) => {
@@ -881,9 +938,8 @@ test("plan compile rejects an older Head at the accepted graph version", async (
   });
   const olderHead = "0".repeat(64);
   let compilations = 0;
-  const result = await invoke(["plan", "compile", "--output", "application"], {
+  const result = await invoke([...COMPILE, "--output", "application"], {
     cwd,
-    planCompilePush: successfulPush,
     fetchFunction: sequenceFetch([
       jsonResponse(analysisBody("valid", 1, ANALYSIS_ID, olderHead)),
     ]),
@@ -901,40 +957,31 @@ test("plan compile rejects an older Head at the accepted graph version", async (
   assert.equal(compilations, 0);
 });
 
-test("invalid JSON and schema diagnostics stop before analysis or Compilation", async (context) => {
-  for (const code of ["invalid_json", "schema_invalid"]) {
-    const source = Buffer.from(
-      code === "invalid_json" ? "{\n" : '{"format":"wrong"}\n',
-    );
-    const cwd = localDirectory(context, source);
-    /** @type {unknown[]} */
+test("Compile preserves unpublished local edits, including invalid and whitespace-only edits", async (context) => {
+  for (const source of [
+    Buffer.from("{"),
+    Buffer.concat([PLAN_SOURCE, Buffer.from("\n")]),
+  ]) {
+    const cwd = localDirectory(context, source, {
+      api_url: "https://api.example.test",
+      foundation_plan_etag: ETAG,
+    });
+    /** @type {{input:string|URL|Request,init:RequestInit}[]} */
     const calls = [];
-    const result = await invoke(
-      ["plan", "compile", "--output", "application"],
-      {
-        cwd,
-        apiUrl: "https://api.example.test",
-        fetchFunction: sequenceFetch(
-          [
-            jsonResponse(
-              {
-                source_sha256: sha256(source),
-                diagnostics: [diagnostic(code, `Rejected ${code}.`)],
-              },
-              422,
-            ),
-          ],
-          calls,
-        ),
-      },
+    const result = await invoke([...COMPILE, "--output", "application"], {
+      cwd,
+      fetchFunction: sequenceFetch(
+        [jsonResponse(analysisBody("valid"))],
+        calls,
+      ),
+    });
+    assertHandledFailure(result, "local_plan_changed");
+    assert.deepEqual(
+      calls.map((c) => c.init.method),
+      ["GET"],
     );
-
-    assertHandledFailure(result, "server_rejected");
-    assert.equal(calls.length, 1);
-    assert.equal(
-      errorEnvelope(result.stderr).response.diagnostics[0].code,
-      code,
-    );
+    assert.deepEqual(readFileSync(planFilePath(cwd)), source);
+    assert.equal(existsSync(path.join(cwd, "application")), false);
   }
 });
 
@@ -946,18 +993,14 @@ test("semantic and failed analysis stop before Compilation with structured statu
     });
     let compilations = 0;
     const current = analysisBody(status);
-    const result = await invoke(
-      ["plan", "compile", "--output", "application"],
-      {
-        cwd,
-        planCompilePush: successfulPush,
-        planCompileReadStatus: async () => ({ status: 200, body: current }),
-        planCompileDownload: async () => {
-          compilations += 1;
-          return compiledResult(cwd);
-        },
+    const result = await invoke([...COMPILE, "--output", "application"], {
+      cwd,
+      planCompileReadStatus: async () => ({ status: 200, body: current }),
+      planCompileDownload: async () => {
+        compilations += 1;
+        return compiledResult(cwd);
       },
-    );
+    });
 
     assertHandledFailure(result, "plan_not_valid");
     assert.deepEqual(errorEnvelope(result.stderr).current, current);
@@ -974,7 +1017,6 @@ test("recurring diagnostics remain repairable and never start a Compilation", as
   const current = analysisBody("issues_found");
   const options = {
     cwd,
-    planCompilePush: successfulPush,
     planCompileReadStatus: async () => ({ status: 200, body: current }),
     planCompileDownload: async () => {
       compilations += 1;
@@ -984,7 +1026,7 @@ test("recurring diagnostics remain repairable and never start a Compilation", as
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const result = await invoke(
-      ["plan", "compile", "--output", "application"],
+      [...COMPILE, "--output", "application"],
       options,
     );
     assertHandledFailure(result, "plan_not_valid");
@@ -996,19 +1038,7 @@ test("recurring diagnostics remain repairable and never start a Compilation", as
   assert.equal(compilations, 0);
 });
 
-test("push ambiguity, analysis failures, and rejected reads have distinct errors", async (context) => {
-  const pushCwd = localDirectory(context, PLAN_SOURCE);
-  const push = await invoke(["plan", "compile", "--output", "application"], {
-    cwd: pushCwd,
-    apiUrl: "https://api.example.test",
-    fetchFunction: async () => {
-      throw new TypeError("canary network failure");
-    },
-  });
-  assertHandledFailure(push, "request_outcome_unknown");
-  assert.equal(errorEnvelope(push.stderr).phase, "push");
-  assert.doesNotMatch(push.stderr, /canary/);
-
+test("analysis failures and rejected reads have distinct errors", async (context) => {
   /** @type {[Response | (() => Promise<Response>), string][]} */
   const analysisFailures = [
     [
@@ -1030,18 +1060,15 @@ test("push ambiguity, analysis failures, and rejected reads have distinct errors
     ],
   ];
   for (const [response, error] of analysisFailures) {
-    const cwd = localDirectory(context, PLAN_SOURCE);
-    const result = await invoke(
-      ["plan", "compile", "--output", "application"],
-      {
-        cwd,
-        apiUrl: "https://api.example.test",
-        fetchFunction: sequenceFetch([
-          jsonResponse(acceptedPlanBody(), 201, { ETag: ETAG }),
-          response,
-        ]),
-      },
-    );
+    const cwd = localDirectory(context, PLAN_SOURCE, {
+      api_url: "https://api.example.test",
+      foundation_plan_etag: ETAG,
+    });
+    const result = await invoke([...COMPILE, "--output", "application"], {
+      cwd,
+      apiUrl: "https://api.example.test",
+      fetchFunction: sequenceFetch([response]),
+    });
     assertHandledFailure(result, error);
     assert.doesNotMatch(result.stderr, /canary|network failure/);
   }
@@ -1051,7 +1078,7 @@ test("local output preflight rejects an existing directory before reading Plan s
   const cwd = mkdtempSync(path.join(tmpdir(), "firstdraft-output-preflight-"));
   context.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(path.join(cwd, "existing"));
-  const result = await invoke(["plan", "compile", "--output", "existing"], {
+  const result = await invoke([...COMPILE, "--output", "existing"], {
     cwd,
     fetchFunction: async () => assert.fail("No request should be sent"),
   });
@@ -1080,12 +1107,34 @@ test("help and invalid direct-output syntax have no prerequisites", async () => 
   }
 
   for (const argv of [
-    ["plan", "compile", "--output"],
-    ["plan", "compile", "--output", "one", "--output", "two"],
-    ["plan", "compile", "application"],
-    ["plan", "compile", "--github"],
-    ["plan", "compile", "canary-secret"],
-    ["plan", "compile", "--canary-secret"],
+    ["plan", "compile"],
+    ["plan", "compile", "--output", "application"],
+    ["plan", "compile", "--revision", REVISION_ID],
+    ["plan", "compile", "--analysis", ANALYSIS_ID],
+    [
+      "plan",
+      "compile",
+      "--revision",
+      "01900000-0000-7000-8000-00000000201A",
+      "--analysis",
+      ANALYSIS_ID,
+    ],
+    [
+      "plan",
+      "compile",
+      "--revision",
+      REVISION_ID,
+      "--analysis",
+      "01900000-0000-4000-8000-000000002003",
+    ],
+    [...COMPILE, "--analysis", ANALYSIS_ID],
+    [...COMPILE, "--revision", REVISION_ID],
+    [...COMPILE, "--output"],
+    [...COMPILE, "--output", "one", "--output", "two"],
+    [...COMPILE, "application"],
+    [...COMPILE, "--github"],
+    [...COMPILE, "canary-secret"],
+    [...COMPILE, "--canary-secret"],
   ]) {
     const invalid = await invoke(argv, {
       cwd: process.cwd(),
@@ -1107,27 +1156,6 @@ function compiledResult(cwd) {
   };
 }
 
-async function successfulPush() {
-  return {
-    status: 200,
-    etag: ETAG,
-    outcome: "updated",
-    body: acceptedPlanBody(),
-  };
-}
-
-/** @param {number} [graphVersion] */
-function acceptedPlanBody(graphVersion = 1) {
-  return {
-    project: { id: PROJECT_ID, graph_version: graphVersion },
-    foundation_plan: {
-      format: "firstdraft.foundation-plan/0.25",
-      source_sha256: HEAD_SHA256,
-    },
-    diagnostics: [],
-  };
-}
-
 /** @param {string} status @param {number} [graphVersion] @param {string} [analysisId] @param {string} [headSourceSha256] */
 function analysisBody(
   status,
@@ -1138,7 +1166,11 @@ function analysisBody(
   const gapSet =
     status === "valid" ? emptyGapSet({ graphVersion, headSourceSha256 }) : null;
   return {
-    project: { id: PROJECT_ID, graph_version: graphVersion },
+    project: {
+      id: PROJECT_ID,
+      graph_version: graphVersion,
+      revision: { id: REVISION_ID, has_screens: false },
+    },
     analysis: {
       id: analysisId,
       graph_version: graphVersion,
@@ -1159,7 +1191,7 @@ function analysisBody(
           ? null
           : sha256(Buffer.from(`${JSON.stringify(gapSet, null, 2)}\n`)),
       started_at: STARTED_AT,
-      completed_at: COMPLETED_AT,
+      completed_at: status === "processing" ? null : COMPLETED_AT,
     },
   };
 }
@@ -1184,6 +1216,7 @@ function directCompilationBody(status, artifact) {
     project: { id: PROJECT_ID, graph_version: 1 },
     compilation: {
       id: COMPILATION_ID,
+      revision_id: REVISION_ID,
       analysis_run_id: ANALYSIS_ID,
       graph_version: 1,
       head_source_sha256: HEAD_SHA256,
@@ -1279,11 +1312,6 @@ function directArtifactFixture(withContext = false) {
   return { source, sha256: sha256(source) };
 }
 
-/** @param {string} code @param {string} [message] */
-function diagnostic(code, message = code) {
-  return { code, severity: "error", message };
-}
-
 /** @param {string} code */
 function structuredDiagnostic(code) {
   return {
@@ -1295,10 +1323,6 @@ function structuredDiagnostic(code) {
     related_locations: [],
     suggestions: [],
   };
-}
-
-function planPath() {
-  return `/v1/projects/${PROJECT_ID}/foundation-plan`;
 }
 
 function analysisPath() {
@@ -1441,42 +1465,120 @@ function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
 }
 
+/** @param {import("node:test").TestContext} context */
+function publishedBoard(context) {
+  const cwd = localDirectory(context, PLAN_SOURCE, {
+    api_url: "https://api.example.test",
+    foundation_plan_etag: ETAG,
+    reserved: true,
+  });
+  const screensDirectory = path.join(cwd, "screens");
+  mkdirSync(screensDirectory);
+  const sources = {
+    "ballot.html":
+      "<link rel='stylesheet' href='theme.css'><button>Submit</button>",
+    "theme.css": "button{color:purple}",
+    "board.json": JSON.stringify({
+      assets: ["theme.css"],
+      screens: [{ id: "ballot", name: "Ballot", source: "ballot.html" }],
+    }),
+  };
+  for (const [name, source] of Object.entries(sources))
+    writeFileSync(path.join(screensDirectory, name), source);
+  writeFileSync(
+    path.join(cwd, ".firstdraft", "screen-review.json"),
+    JSON.stringify({
+      id: REVISION_ID,
+      plan_sha256: HEAD_SHA256,
+      files: Object.fromEntries(
+        Object.entries(sources).map(([name, source]) => [
+          name,
+          sha256(Buffer.from(source)),
+        ]),
+      ),
+    }),
+  );
+  const current = analysisBody("valid");
+  current.project.revision.has_screens = true;
+  return { cwd, sources, current };
+}
+
+test("a Screen Revision requires a matching receipt, Plan and local board at start", async (context) => {
+  for (const change of [
+    "missing receipt",
+    "different receipt",
+    "Plan",
+    "board",
+    "HTML",
+    "asset",
+  ]) {
+    const { cwd, current } = publishedBoard(context);
+    const receipt = path.join(cwd, ".firstdraft", "screen-review.json");
+    /** @type {string[]} */
+    const calls = [];
+    const result = await invoke([...COMPILE, "--output", "application"], {
+      cwd,
+      fetchFunction: async (
+        /** @type {string | URL | Request} */ _input,
+        /** @type {RequestInit|undefined} */ init,
+      ) => {
+        calls.push(String(init?.method));
+        if (change === "missing receipt") rmSync(receipt);
+        else if (change === "different receipt") {
+          const stored = JSON.parse(readFileSync(receipt, "utf8"));
+          writeFileSync(
+            receipt,
+            JSON.stringify({ ...stored, id: COMPILATION_ID }),
+          );
+        } else if (change === "Plan") writeFileSync(planFilePath(cwd), "{}");
+        else if (change === "board")
+          writeFileSync(path.join(cwd, "screens/board.json"), "{}");
+        else
+          writeFileSync(
+            path.join(
+              cwd,
+              "screens",
+              change === "HTML" ? "ballot.html" : "theme.css",
+            ),
+            "edited",
+          );
+        return jsonResponse(current);
+      },
+    });
+    assertHandledFailure(result, "screen_review_failed");
+    assert.deepEqual(calls, ["GET"], change);
+    assert.equal(existsSync(path.join(cwd, "application")), false);
+  }
+});
+
+test("a Screen start must echo the selected board as well as the approved pair", async (context) => {
+  for (const screen_revision_id of [undefined, COMPILATION_ID]) {
+    const { cwd, current } = publishedBoard(context);
+    const started = directCompilationBody("queued");
+    const result = await invoke([...COMPILE, "--output", "application"], {
+      cwd,
+      fetchFunction: sequenceFetch([
+        jsonResponse(current),
+        jsonResponse(
+          {
+            ...started,
+            compilation: { ...started.compilation, screen_revision_id },
+          },
+          202,
+          { Location: directCompilationPath() },
+        ),
+      ]),
+    });
+    assertHandledFailure(result, "request_outcome_unknown");
+    assert.equal(errorEnvelope(result.stderr).phase, "compilation");
+  }
+});
+
 for (const outputName of [".", "application"]) {
   test(`Compile pins the reviewed pair and preserves its selected source in ${outputName}`, async (context) => {
     if (process.platform === "win32" && outputName === ".")
       return context.skip();
-    const cwd = localDirectory(context, PLAN_SOURCE, {
-      api_url: "https://api.example.test",
-      foundation_plan_etag: ETAG,
-      reserved: true,
-    });
-    const revision = "01900000-0000-7000-8000-000000002011";
-    const screensDirectory = path.join(cwd, "screens");
-    mkdirSync(screensDirectory);
-    const sources = {
-      "ballot.html":
-        "<link rel='stylesheet' href='theme.css'><button>Submit</button>",
-      "theme.css": "button{color:purple}",
-      "board.json": JSON.stringify({
-        assets: ["theme.css"],
-        screens: [{ id: "ballot", name: "Ballot", source: "ballot.html" }],
-      }),
-    };
-    for (const [name, source] of Object.entries(sources))
-      writeFileSync(path.join(screensDirectory, name), source);
-    writeFileSync(
-      path.join(cwd, ".firstdraft", "screen-review.json"),
-      JSON.stringify({
-        id: revision,
-        plan_sha256: HEAD_SHA256,
-        files: Object.fromEntries(
-          Object.entries(sources).map(([name, source]) => [
-            name,
-            sha256(Buffer.from(source)),
-          ]),
-        ),
-      }),
-    );
+    const { cwd, sources, current } = publishedBoard(context);
     const artifact = directArtifactFixture(true);
     /** @type {{input:string|URL|Request,init:RequestInit}[]} */
     const calls = [];
@@ -1485,11 +1587,11 @@ for (const outputName of [".", "application"]) {
       ...selectedCompilation,
       compilation: {
         ...selectedCompilation.compilation,
-        screen_revision_id: revision,
+        screen_revision_id: REVISION_ID,
       },
     };
     const responses = [
-      jsonResponse(analysisBody("valid")),
+      jsonResponse(current),
       jsonResponse(linkedCompilation, 202, {
         Location: directCompilationPath(),
       }),
@@ -1502,17 +1604,19 @@ for (const outputName of [".", "application"]) {
         },
       }),
     ];
-    const result = await invoke(
-      ["plan", "compile", "--revision", revision, "--output", outputName],
-      { cwd, fetchFunction: sequenceFetch(responses, calls) },
-    );
+    const result = await invoke([...COMPILE, "--output", outputName], {
+      cwd,
+      fetchFunction: sequenceFetch(responses, calls),
+    });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(
       calls.map((call) => call.init.method),
       ["GET", "POST", "GET"],
     );
     const headers = new Headers(calls[1]?.init.headers);
-    assert.equal(headers.get("FirstDraft-Screen-Revision"), revision);
+    assert.equal(headers.get("FirstDraft-Revision"), REVISION_ID);
+    assert.equal(headers.get("FirstDraft-Analysis-Run"), ANALYSIS_ID);
+    assert.equal(headers.has("FirstDraft-Screen-Revision"), false);
     assert.equal(headers.get("If-Match"), ETAG);
     for (const [name, source] of Object.entries(sources))
       assert.equal(
