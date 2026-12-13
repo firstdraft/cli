@@ -30,10 +30,7 @@ Commands:
   init     Create a local empty Foundation Plan
   fetch    Save exact hosted Plan bytes to a new file
   migrate  Preview or apply a hosted Plan migration
-  push     Send the local Foundation Plan to First Draft
-  status   Read the current whole-graph analysis status
-  setup    Read the setup steps for a reviewed Foundation Plan
-  compile  Compile the approved Revision and Analysis
+  check    Check a Plan privately without publishing it
 
 Options:
   -h, --help  Show help

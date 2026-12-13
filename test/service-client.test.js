@@ -22,7 +22,6 @@ const PROJECT_ID = "01900000-0000-7000-8000-000000009001";
 const REVISION_ID = "01900000-0000-7000-8000-000000009003";
 const ANALYSIS_ID = "01900000-0000-7000-8000-000000009004";
 const COMPILE = [
-  "plan",
   "compile",
   "--revision",
   REVISION_ID,
@@ -33,7 +32,12 @@ const COMPILE = [
 ];
 const COMPILATION_ID = "01900000-0000-7000-8000-000000009002";
 const TOKEN = "canary-service-token";
-const ETAG = '"sha256:' + "a".repeat(64) + '"';
+/** @param {string} cwd */
+function inputSha(cwd) {
+  return createHash("sha256")
+    .update(readFileSync(path.join(cwd, ".firstdraft", "foundation-plan.json")))
+    .digest("hex");
+}
 const NOW = Date.parse("2026-11-20T12:00:00.000Z");
 const UPDATE_URL = "https://firstdraft.com/update";
 
@@ -554,29 +558,32 @@ test("an oversized 429 body is read once and does not stall the command", async 
   });
 });
 
-test("plan push keeps its accepted result below the minimum and names the stop", async (context) => {
+test("revision publish keeps its accepted result below the minimum and names the stop", async (context) => {
   const cwd = await initializedProject(context);
   let requests = 0;
-  const result = await invoke(["plan", "push"], {
+  const result = await invoke(["revision", "publish"], {
     cwd,
     env: { FIRSTDRAFT_PLUGIN_VERSION: "0.9.3" },
-    fetchFunction: async () => {
+    fetchFunction: async (input) => {
       requests += 1;
-      return acceptedPush(cwd, { latest: "0.10.0", minimum: "0.10.0" });
+      return acceptedPush(input, cwd, { latest: "0.10.0", minimum: "0.10.0" });
     },
   });
 
   assert.equal(requests, 1);
   assert.equal(result.status, 0);
-  assert.equal(JSON.parse(result.stdout).etag, ETAG);
+  assert.equal(JSON.parse(result.stdout).revision.plan_sha256, inputSha(cwd));
   assert.equal(
     result.stderr,
     `First Draft: First Draft requires plugin 0.10.0 or later, and this setup has plugin 0.9.3. This command finished; tell the person to update with the steps at ${UPDATE_URL} before the next one.\n`,
   );
-  assert.equal(readState(cwd).foundation_plan_etag, ETAG);
+  assert.equal(
+    readState(cwd).foundation_plan_etag,
+    '"sha256:' + inputSha(cwd) + '"',
+  );
 });
 
-test("plan compile sends nothing after a response below the minimum", async (context) => {
+test("compile sends nothing after a response below the minimum", async (context) => {
   const cwd = await publishedProject(context);
   /** @type {string[]} */
   const requests = [];
@@ -599,7 +606,10 @@ test("plan compile sends nothing after a response below the minimum", async (con
     minimum_cli_version: "99.0.0",
     update_url: UPDATE_URL,
   });
-  assert.equal(readState(cwd).foundation_plan_etag, ETAG);
+  assert.equal(
+    readState(cwd).foundation_plan_etag,
+    '"sha256:' + inputSha(cwd) + '"',
+  );
 });
 
 test("a stop after a Compilation started names it instead of advising another", async (context) => {
@@ -621,7 +631,7 @@ test("a stop after a Compilation started names it instead of advising another", 
         analysis: {
           id: ANALYSIS_ID,
           graph_version: 1,
-          head_source_sha256: "a".repeat(64),
+          head_source_sha256: inputSha(cwd),
           status: "valid",
           compiler_release: "release",
           target: { id: "rails", profile: "profile" },
@@ -670,7 +680,7 @@ test("a Service outside the API contract range is refused with both versions", a
 
 test("a daily cap reports rate_limited with when to try again", async (context) => {
   const cwd = await initializedProject(context);
-  const result = await invoke(["plan", "push"], {
+  const result = await invoke(["revision", "publish"], {
     cwd,
     serviceNow: () => NOW,
     fetchFunction: async () => limitResponse("43200"),
@@ -690,15 +700,15 @@ test("a daily cap reports rate_limited with when to try again", async (context) 
 
 test("the update line precedes the command's own output on stderr", async (context) => {
   const cwd = await initializedProject(context);
-  const result = await invoke(["plan", "push"], {
+  const result = await invoke(["revision", "publish"], {
     cwd,
     env: { FIRSTDRAFT_PLUGIN_VERSION: "0.10.0" },
-    fetchFunction: async () =>
-      acceptedPush(cwd, { latest: "0.10.4", minimum: "0.10.0" }),
+    fetchFunction: async (input) =>
+      acceptedPush(input, cwd, { latest: "0.10.4", minimum: "0.10.0" }),
   });
 
   assert.equal(result.status, 0);
-  assert.equal(JSON.parse(result.stdout).etag, ETAG);
+  assert.equal(JSON.parse(result.stdout).revision.plan_sha256, inputSha(cwd));
   assert.equal(
     result.stderr,
     `First Draft: an update is available (plugin 0.10.4; this setup has plugin 0.10.0). Tell the person the update steps are at ${UPDATE_URL}\n`,
@@ -757,24 +767,24 @@ function versionedResponse(
 }
 
 /**
+ * @param {unknown} input
  * @param {string} cwd
  * @param {{latest?: string, minimum?: string, latestCli?: string, minimumCli?: string, contract?: string}} versions
  */
-function acceptedPush(cwd, versions) {
-  const source = readFileSync(
-    path.join(cwd, ".firstdraft", "foundation-plan.json"),
-  );
+function acceptedPush(input, cwd, versions) {
+  const sha = inputSha(cwd);
   return versionedResponse(
     versions,
     JSON.stringify({
-      project: { id: PROJECT_ID, graph_version: 1 },
-      foundation_plan: {
-        format: "firstdraft.foundation-plan/0.25",
-        source_sha256: createHash("sha256").update(source).digest("hex"),
+      project: { id: PROJECT_ID, url: "/projects/" + PROJECT_ID },
+      revision: {
+        id: String(input).split("/").at(-1),
+        plan_sha256: sha,
+        has_screens: false,
       },
-      diagnostics: [],
+      foundation_plan: { source_sha256: sha },
     }),
-    { "Content-Type": "application/json", ETag: ETAG },
+    { "Content-Type": "application/json", ETag: '"sha256:' + sha + '"' },
   );
 }
 
@@ -795,9 +805,9 @@ function parse(value) {
 /** @param {import("node:test").TestContext} context */
 async function publishedProject(context) {
   const cwd = await initializedProject(context);
-  const pushed = await invoke(["plan", "push"], {
+  const pushed = await invoke(["revision", "publish"], {
     cwd,
-    fetchFunction: async () => acceptedPush(cwd, {}),
+    fetchFunction: async (input) => acceptedPush(input, cwd, {}),
   });
   assert.equal(pushed.status, 0, pushed.stderr);
   return cwd;

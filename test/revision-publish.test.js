@@ -12,32 +12,45 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import {
   startProject,
-  publishScreens as publishWithTheme,
+  publishRevision as pushPlan,
   reviewedSources,
-} from "../src/commands/screens.js";
+} from "../src/commands/revision-publish.js";
 import { digest, loadSources } from "../src/screen-sources.js";
 import { FOUNDATION_PLAN_FORMAT } from "../src/compilation-artifact.js";
 import { initializePlan } from "../src/commands/plan-init.js";
 import { prepareRootOutput, releaseRootOutput } from "../src/root-output.js";
-import { pushPlan } from "../src/commands/plan-push.js";
+
 import { ApiAuthenticationRequiredError } from "../src/api-authentication.js";
 import { reviewConflict } from "../src/api-response.js";
 import { generateUuidV7 } from "../src/uuid-v7.js";
 
-/** @param {unknown} selection */
-function liveTheme(selection) {
-  return Response.json(selection, {
-    headers: { "FirstDraft-Screen-Source-Files": "1" },
-  });
+/** @param {unknown} input @param {object} selection */
+function liveTheme(input, selection) {
+  const id = String(input).split("/").at(-1);
+  return Response.json(
+    {
+      project: { id, url: "/projects/" + id },
+      revision: null,
+      head_sha256: null,
+      analysis: null,
+      ...selection,
+    },
+    { headers: { "FirstDraft-Screen-Source-Files": "1" } },
+  );
+}
+
+/** @param {Parameters<typeof pushPlan>[0]} options */
+function publishWithTheme(options) {
+  return pushPlan({ ...options, screens: true });
 }
 
 /** @param {Parameters<typeof publishWithTheme>[0]} options */
-function publishScreens(options) {
+function publishRevision(options) {
   return publishWithTheme({
     ...options,
     fetchFunction: (input, request) =>
-      String(input).endsWith("/review-theme")
-        ? Promise.resolve(liveTheme({ overrides: null, web_theme: {} }))
+      request?.method === "GET"
+        ? Promise.resolve(liveTheme(input, { overrides: null, web_theme: {} }))
         : options.fetchFunction(input, request),
   });
 }
@@ -144,7 +157,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
         /Another command is updating/,
       );
       await assert.rejects(
-        publishScreens({
+        publishRevision({
           ...opts,
           fetchFunction: async () =>
             assert.fail("publication overlapped adoption"),
@@ -163,7 +176,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     for (const expectedSource of [sourceBefore, sourceBefore + "\n"]) {
       writeFileSync(screen, expectedSource);
       await assert.rejects(
-        publishScreens({
+        publishRevision({
           ...opts,
           fetchFunction: async (_url, req) => {
             captures++;
@@ -184,7 +197,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     assert.equal(captures, 2);
   }
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       ...opts,
       hasTokenFor: () => false,
       fetchFunction: async () => assert.fail("wrong origin requested"),
@@ -193,7 +206,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   );
   assert(!existsSync(path.join(cwd, ".firstdraft", "screen-pending.json")));
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       ...opts,
       fetchFunction: async () => {
         throw Error("invalid review response lost");
@@ -201,7 +214,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     }),
   );
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       ...opts,
       fetchFunction: async () =>
         Response.json(
@@ -222,7 +235,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   assert(!existsSync(path.join(cwd, ".firstdraft", "screen-pending.json")));
   let sent = "";
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       ...opts,
       fetchFunction: async (_input, request) => {
         sent = String(request?.body);
@@ -232,7 +245,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   );
   for (const status of [401, 403, 404, 429]) {
     await assert.rejects(
-      publishScreens({
+      publishRevision({
         ...opts,
         fetchFunction: async (_input, request) => {
           assert.equal(request?.body, sent);
@@ -252,8 +265,12 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     assert.equal(expected_plan_sha256, null);
     return Response.json(
       {
-        project: { id: original.project_id },
-        review: {
+        project: {
+          id: original.project_id,
+          url: "/projects/" + original.project_id,
+        },
+        revision: {
+          has_screens: true,
           id: String(input).split("/").at(-1),
           plan_sha256: manifest.plan_sha256,
         },
@@ -273,7 +290,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   const inFlight = new Promise((resolve) => {
     markInFlight = () => resolve(undefined);
   });
-  const delayed = publishScreens({
+  const delayed = publishRevision({
     ...opts,
     fetchFunction: async (input, request) => {
       const response = await accepted(input, request);
@@ -289,7 +306,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     });
 
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       ...opts,
       fetchFunction: async () => assert.fail("busy retry sent a request"),
     }),
@@ -297,10 +314,15 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   );
   releaseDelayedResponse();
   const review = await delayed;
-  const files = reviewedSources(cwd, review.review.id);
+  const files = reviewedSources(cwd, review.revision.id);
   // Pilot checkouts have only the current receipt when upgraded.
   rmSync(
-    path.join(cwd, ".firstdraft", "screen-reviews", review.review.id + ".json"),
+    path.join(
+      cwd,
+      ".firstdraft",
+      "screen-reviews",
+      review.revision.id + ".json",
+    ),
   );
   assert(files?.files.has("theme.css"));
   assert.throws(() => reviewedSources(cwd, generateUuidV7()));
@@ -312,14 +334,14 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     path.join(cwd, "screens", "theme.css"),
     "body{color:darkgreen}",
   );
-  assert.throws(() => reviewedSources(cwd, review.review.id), /changed/);
+  assert.throws(() => reviewedSources(cwd, review.revision.id), /changed/);
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       ...opts,
       fetchFunction: async (_input, request) => {
         const draft = JSON.parse(String(request?.body));
-        assert.equal(draft.previous_revision_id, review.review.id);
-        assert.equal(draft.expected_plan_sha256, review.review.plan_sha256);
+        assert.equal(draft.previous_revision_id, review.revision.id);
+        assert.equal(draft.expected_plan_sha256, review.revision.plan_sha256);
         return Response.json(
           { code: "screen_review_conflict" },
           { status: 409 },
@@ -332,7 +354,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   const latestHead = "1".repeat(64);
   const rebase = { ...opts, after: latestId, head: latestHead };
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       ...rebase,
       fetchFunction: async () => {
         throw Error("lost rebase response");
@@ -340,17 +362,17 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
     }),
   );
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       ...rebase,
       after: generateUuidV7(),
       fetchFunction: accepted,
     }),
-    /different preconditions/,
+    /different inputs or preconditions/,
   );
   const theme = path.join(cwd, "screens", "theme.css");
   const currentTheme = readFileSync(theme);
   writeFileSync(theme, "button{color:blue}");
-  const replacement = await publishScreens({
+  const replacement = await publishRevision({
     ...opts,
     after: latestId,
     head: latestHead,
@@ -361,8 +383,15 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
       const id = String(input).split("/").at(-1);
       return Response.json(
         {
-          project: { id: original.project_id },
-          review: { id, plan_sha256: draft.manifest.plan_sha256 },
+          project: {
+            id: original.project_id,
+            url: "/projects/" + original.project_id,
+          },
+          revision: {
+            has_screens: true,
+            id,
+            plan_sha256: draft.manifest.plan_sha256,
+          },
           foundation_plan: { source_sha256: draft.manifest.plan_sha256 },
         },
         { headers: { etag: '"sha256:' + draft.manifest.plan_sha256 + '"' } },
@@ -371,20 +400,20 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   });
   assert.match(
     replacement.next_step ?? "",
-    /Run firstdraft screens publish again/,
+    /Run firstdraft revision publish again/,
   );
   const approvedTheme = files?.files.get("theme.css");
   assert(approvedTheme);
   writeFileSync(theme, approvedTheme);
-  assert(reviewedSources(cwd, review.review.id, true));
-  assert.throws(() => reviewedSources(cwd, review.review.id));
+  assert(reviewedSources(cwd, review.revision.id, true));
+  assert.throws(() => reviewedSources(cwd, review.revision.id));
   writeFileSync(theme, currentTheme);
-  assert(reviewedSources(cwd, replacement.review.id));
+  assert(reviewedSources(cwd, replacement.revision.id));
   const planPath = path.join(cwd, ".firstdraft", "foundation-plan.json");
   const source = readFileSync(planPath);
   const nextSource = Buffer.concat([source, Buffer.from(" ")]);
   const newHead = digest(nextSource);
-  await publishScreens({
+  await publishRevision({
     ...opts,
     fetchFunction: async (input) => {
       writeFileSync(planPath, nextSource);
@@ -397,8 +426,12 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
       );
       return Response.json(
         {
-          project: { id: original.project_id },
-          review: {
+          project: {
+            id: original.project_id,
+            url: "/projects/" + original.project_id,
+          },
+          revision: {
+            has_screens: true,
             id: String(input).split("/").at(-1),
             plan_sha256: digest(source),
           },
@@ -414,20 +447,30 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   );
   await pushPlan({
     ...opts,
-    fetchFunction: async () => {
+    fetchFunction: async (input, init) => {
+      if (init?.method === "GET")
+        return liveTheme(input, { web_theme: {}, overrides: null });
       await assert.rejects(
-        publishScreens({
+        publishRevision({
           ...opts,
           fetchFunction: async () =>
             assert.fail("busy publication sent a request"),
-          after: replacement.review.id,
+          after: replacement.revision.id,
           head: newHead,
         }),
         /Another command is updating/,
       );
       return Response.json(
         {
-          project: { id: original.project_id, graph_version: 2 },
+          project: {
+            id: original.project_id,
+            url: "/projects/" + original.project_id,
+          },
+          revision: {
+            id: String(input).split("/").at(-1),
+            has_screens: true,
+            plan_sha256: newHead,
+          },
           foundation_plan: { format: "test", source_sha256: newHead },
           diagnostics: [],
         },
@@ -441,7 +484,7 @@ test("a reserved Project survives a lost start, Plan init and an ambiguous revie
   );
   writeFileSync(planPath, Buffer.from([0x22, 0xff, 0x22]));
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       ...opts,
       fetchFunction: accepted,
     }),
@@ -547,7 +590,7 @@ test("a selected theme reaches the Plan and the replayed revision", async (t) =>
     if (request?.method === "GET") {
       authorizedId = url.pathname.split("/")[3] ?? "";
       assert.equal(request.body, undefined);
-      return liveTheme({
+      return liveTheme(input, {
         overrides,
         web_theme: { ...preset, brand: "berry" },
       });
@@ -607,8 +650,9 @@ test("a selected theme reaches the Plan and the replayed revision", async (t) =>
     assert.equal(source, previousBody);
     return Response.json(
       {
-        project: { id: authorizedId },
-        review: {
+        project: { id: authorizedId, url: "/projects/" + authorizedId },
+        revision: {
+          has_screens: true,
           id: url.pathname.split("/").at(-1),
           plan_sha256: digestValue,
         },
@@ -628,7 +672,7 @@ test("a selected theme reaches the Plan and the replayed revision", async (t) =>
   });
   assert.deepEqual(calls, ["GET", "PUT", "PUT"]);
   assert.equal(
-    reviewedSources(cwd, result.review.id)?.planSha256,
+    reviewedSources(cwd, result.revision.id)?.planSha256,
     digest(readFileSync(planFile)),
   );
 });
@@ -652,10 +696,10 @@ test("a concurrent edit during publication survives and no publication is sent",
     publishWithTheme({
       cwd,
       apiUrl,
-      fetchFunction: async (_url, init) => {
+      fetchFunction: async (input, init) => {
         assert.equal(init?.method, "GET");
         writeFileSync(file, edited);
-        return liveTheme({
+        return liveTheme(input, {
           overrides: { light: {}, dark: {}, shared: {} },
           web_theme: { brand: "lake", typography: "serif", corners: "soft" },
           stylesheet: "body{color:black}",
@@ -687,21 +731,18 @@ test("a pushed Plan-only Project publishes its first screen against its pinned H
   const head = digest(source);
   const etag = '"sha256:' + head + '"';
   const opts = { cwd, apiUrl };
-  await assert.rejects(
-    publishWithTheme({
-      ...opts,
-      fetchFunction: () => assert.fail("unbound Plan made a request"),
-    }),
-    /push this Plan once/,
-  );
-  await pushPlan({
+  const initial = await pushPlan({
     ...opts,
-    fetchFunction: async () =>
+    fetchFunction: async (input) =>
       Response.json(
         {
-          project: { id: projectId, graph_version: 1 },
-          foundation_plan: { format: "test", source_sha256: head },
-          diagnostics: [],
+          project: { id: projectId, url: "/projects/" + projectId },
+          revision: {
+            id: String(input).split("/").at(-1),
+            plan_sha256: head,
+            has_screens: false,
+          },
+          foundation_plan: { source_sha256: head },
         },
         { status: 201, headers: { etag } },
       ),
@@ -713,7 +754,7 @@ test("a pushed Plan-only Project publishes its first screen against its pinned H
       const url = new URL(String(input));
       assert.equal(url.origin, apiUrl);
       if (init?.method === "GET")
-        return liveTheme({
+        return liveTheme(input, {
           web_theme: {},
           overrides: { light: {}, dark: {}, shared: {} },
           stylesheet: "body{color:black}",
@@ -724,7 +765,7 @@ test("a pushed Plan-only Project publishes its first screen against its pinned H
         JSON.parse(req.plan_source).application.appearance.web_theme,
         { overrides: { light: {}, dark: {}, shared: {} } },
       );
-      assert.equal(req.previous_revision_id, null);
+      assert.equal(req.previous_revision_id, initial.revision.id);
       assert.equal(req.expected_plan_sha256, head);
       await assert.rejects(
         pushPlan({
@@ -738,8 +779,12 @@ test("a pushed Plan-only Project publishes its first screen against its pinned H
       assert.notEqual(sha, head);
       return Response.json(
         {
-          project: { id: projectId },
-          review: { id: url.pathname.split("/").at(-1), plan_sha256: sha },
+          project: { id: projectId, url: "/projects/" + projectId },
+          revision: {
+            has_screens: true,
+            id: url.pathname.split("/").at(-1),
+            plan_sha256: sha,
+          },
           foundation_plan: { source_sha256: sha },
         },
         { status: 201, headers: { etag: '"sha256:' + sha + '"' } },
@@ -747,8 +792,8 @@ test("a pushed Plan-only Project publishes its first screen against its pinned H
     },
   });
   assert.equal(
-    reviewedSources(cwd, result.review.id)?.planSha256,
-    result.review.plan_sha256,
+    reviewedSources(cwd, result.revision.id)?.planSha256,
+    result.revision.plan_sha256,
   );
 });
 
@@ -778,7 +823,7 @@ test("a refused themed publication preserves the authored Plan when the owner cl
   /** @type {typeof fetch} */
   const fetchFunction = async (input, init) => {
     if (init?.method === "GET")
-      return liveTheme({
+      return liveTheme(input, {
         web_theme: { brand: "lake", typography: "sans", corners: "soft" },
         overrides: selected ? { light: {}, dark: {}, shared: {} } : null,
         stylesheet: "body{color:black}",
@@ -793,8 +838,12 @@ test("a refused themed publication preserves the authored Plan when the owner cl
     const sha = digest(authored);
     return Response.json(
       {
-        project: { id: projectId },
-        review: { id: String(input).split("/").at(-1), plan_sha256: sha },
+        project: { id: projectId, url: "/projects/" + projectId },
+        revision: {
+          has_screens: true,
+          id: String(input).split("/").at(-1),
+          plan_sha256: sha,
+        },
         foundation_plan: { source_sha256: sha },
       },
       { headers: { etag: '"sha256:' + sha + '"' } },
@@ -809,7 +858,7 @@ test("a refused themed publication preserves the authored Plan when the owner cl
   );
   selected = false;
   const review = await publishWithTheme(options);
-  assert(reviewedSources(cwd, review.review.id));
+  assert(reviewedSources(cwd, review.revision.id));
 });
 
 test("a service stop after reading theme selection prevents publication journaling", async (t) => {
@@ -838,9 +887,9 @@ test("a service stop after reading theme selection prevents publication journali
       throwIfStopped: () => {
         throw Error("service stopped");
       },
-      fetchFunction: async (_url, init) => {
+      fetchFunction: async (input, init) => {
         assert.equal(init?.method, "GET");
-        return liveTheme({ overrides: null, web_theme: {} });
+        return liveTheme(input, { overrides: null, web_theme: {} });
       },
     }),
     /service stopped/,
@@ -882,7 +931,7 @@ test("publication returns the accepted theme for reconciliation when an editor c
     apiUrl,
     fetchFunction: async (input, init) => {
       if (init?.method === "GET")
-        return liveTheme({
+        return liveTheme(input, {
           web_theme: {},
           overrides,
           stylesheet: "body{color:#123456}",
@@ -892,8 +941,12 @@ test("publication returns the accepted theme for reconciliation when an editor c
       writeFileSync(file, updated);
       return Response.json(
         {
-          project: { id: projectId },
-          review: { id: String(input).split("/").at(-1), plan_sha256: sha },
+          project: { id: projectId, url: "/projects/" + projectId },
+          revision: {
+            has_screens: true,
+            id: String(input).split("/").at(-1),
+            plan_sha256: sha,
+          },
           foundation_plan: { source_sha256: sha },
         },
         { headers: { etag: '"sha256:' + sha + '"' } },
@@ -990,15 +1043,15 @@ test("retry sends persisted version 1 through 3 requests byte for byte with thei
         assert(String(input).endsWith("/" + id));
         return Response.json(
           {
-            project: { id: project.id },
-            review: { id, plan_sha256: sha },
+            project: { id: project.id, url: "/projects/" + project.id },
+            revision: { has_screens: true, id, plan_sha256: sha },
             foundation_plan: { source_sha256: sha },
           },
           { headers: { etag: '"sha256:' + sha + '"' } },
         );
       },
     });
-    assert.equal(result.review.id, id);
+    assert.equal(result.revision.id, id);
     assert(reviewedSources(cwd, id, true)?.files.has("board.json"));
   }
 });
@@ -1032,7 +1085,7 @@ test("a service without live screen support leaves the Plan untouched and create
       publishWithTheme({
         cwd,
         apiUrl,
-        fetchFunction: async (_url, init) => {
+        fetchFunction: async (input, init) => {
           assert.equal(init?.method, "GET");
           return response;
         },
@@ -1070,11 +1123,11 @@ test("the first Screens publication uses the last CLI 0.12.x receipt as its revi
   );
   draw(cwd);
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       cwd,
       apiUrl,
       fetchFunction: async (input, request) => {
-        assert.match(String(input), /screen-reviews\//);
+        assert.match(String(input), /revisions\//);
         const body = JSON.parse(String(request?.body));
         assert.equal(body.previous_revision_id, legacyReview);
         assert.equal(body.expected_plan_sha256, head);
@@ -1141,7 +1194,7 @@ test("replaying a migrated publication preserves a later local review even when 
     }),
   );
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       cwd,
       apiUrl,
       after: migratedReview,
@@ -1154,7 +1207,7 @@ test("replaying a migrated publication preserves a later local review even when 
   const latest = { ...legacy, id: laterReview };
   writeFileSync(path.join(dir, "screen-review.json"), JSON.stringify(latest));
   const stateBefore = readFileSync(path.join(dir, "state.json"));
-  const result = await publishScreens({
+  const result = await publishRevision({
     cwd,
     apiUrl,
     fetchFunction: async (input, init) => {
@@ -1162,22 +1215,26 @@ test("replaying a migrated publication preserves a later local review even when 
       assert.equal(request.previous_revision_id, migratedReview);
       return Response.json(
         {
-          project: { id },
-          review: { id: String(input).split("/").at(-1), plan_sha256: sha },
+          project: { id, url: "/projects/" + id },
+          revision: {
+            has_screens: true,
+            id: String(input).split("/").at(-1),
+            plan_sha256: sha,
+          },
           foundation_plan: { source_sha256: sha },
         },
         { headers: { etag } },
       );
     },
   });
-  assert.match(result.next_step ?? "", /newer Screen publication/);
+  assert.match(result.next_step ?? "", /newer Revision/);
   assert.equal(
     readFileSync(path.join(dir, "screen-review.json"), "utf8"),
     JSON.stringify(latest),
   );
   assert.deepEqual(readFileSync(path.join(dir, "state.json")), stateBefore);
   assert(
-    existsSync(path.join(dir, "screen-reviews", result.review.id + ".json")),
+    existsSync(path.join(dir, "screen-reviews", result.revision.id + ".json")),
   );
 });
 
@@ -1210,7 +1267,7 @@ test("a 0.13.1 pending --after replay advances the folder's older receipt", asyn
     JSON.stringify({ id: localId, plan_sha256: previousHead, files: {} }),
   );
   await assert.rejects(
-    publishScreens({
+    publishRevision({
       cwd,
       apiUrl,
       after: hostedId,
@@ -1224,7 +1281,7 @@ test("a 0.13.1 pending --after replay advances the folder's older receipt", asyn
   const pending = JSON.parse(readFileSync(journal, "utf8"));
   delete pending.local_review_id;
   writeFileSync(journal, JSON.stringify(pending));
-  const replay = await publishScreens({
+  const replay = await publishRevision({
     cwd,
     apiUrl,
     fetchFunction: async (input, init) => {
@@ -1233,8 +1290,8 @@ test("a 0.13.1 pending --after replay advances the folder's older receipt", asyn
       assert.equal(request.previous_revision_id, hostedId);
       return Response.json(
         {
-          project: { id },
-          review: { id: pending.id, plan_sha256: sha },
+          project: { id, url: "/projects/" + id },
+          revision: { has_screens: true, id: pending.id, plan_sha256: sha },
           foundation_plan: { source_sha256: sha },
         },
         { headers: { etag: '"sha256:' + sha + '"' } },
@@ -1253,4 +1310,79 @@ test("a 0.13.1 pending --after replay advances the folder's older receipt", asyn
   );
   assert(reviewedSources(cwd, pending.id));
   assert(existsSync(path.join(dir, "screen-reviews", localId + ".json")));
+});
+
+test("an offline Plan reserves its own stable URL only when first publishing the declared Screens", async (t) => {
+  const cwd = directory(t);
+  const id = generateUuidV7();
+  initializePlan({ cwd, projectId: id, applicationKey: "app", name: "App" });
+  draw(cwd);
+  const project = { id, url: "/projects/" + id };
+  const endpoint = apiUrl + "/v1/projects/" + id;
+  /** @type {string[]} */
+  const calls = [];
+  const initial = await pushPlan({
+    cwd,
+    apiUrl,
+    screens: true,
+    fetchFunction: async (input, init) => {
+      calls.push(init?.method + " " + String(input));
+      if (String(input) === endpoint)
+        return init?.method === "PUT"
+          ? Response.json({ project }, { status: 201 })
+          : liveTheme(input, { web_theme: {}, overrides: null });
+      assert.equal(
+        new Headers(init?.headers).get("FirstDraft-Require-Project"),
+        "true",
+      );
+      const plan_sha256 = JSON.parse(String(init?.body)).manifest.plan_sha256;
+      return Response.json(
+        {
+          project,
+          revision: {
+            id: String(input).split("/").at(-1),
+            has_screens: true,
+            plan_sha256,
+          },
+          foundation_plan: { source_sha256: plan_sha256 },
+        },
+        { status: 201, headers: { ETag: '"sha256:' + plan_sha256 + '"' } },
+      );
+    },
+  });
+  assert.deepEqual(calls, [
+    "PUT " + endpoint,
+    "GET " + endpoint,
+    "PUT " + endpoint + "/revisions/" + initial.revision.id,
+  ]);
+  const { plan_sha256 } = initial.revision;
+  const next = await pushPlan({
+    cwd,
+    fetchFunction: async (input, init) => {
+      if (init?.method === "GET")
+        return liveTheme(input, {
+          web_theme: {},
+          overrides: null,
+          revision: initial.revision,
+          head_sha256: plan_sha256,
+        });
+      const payload = JSON.parse(String(init?.body));
+      assert.equal(payload.manifest, null);
+      assert.equal(payload.previous_revision_id, initial.revision.id);
+      return Response.json(
+        {
+          project,
+          revision: {
+            id: String(input).split("/").at(-1),
+            has_screens: true,
+            plan_sha256,
+          },
+          foundation_plan: { source_sha256: plan_sha256 },
+        },
+        { status: 201, headers: { ETag: '"sha256:' + plan_sha256 + '"' } },
+      );
+    },
+  });
+  assert.notEqual(next.revision.id, initial.revision.id);
+  assert(reviewedSources(cwd, next.revision.id).files.has("ballot.html"));
 });

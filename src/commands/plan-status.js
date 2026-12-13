@@ -11,6 +11,8 @@ import {
   sendRequest,
   serviceEndpoint,
 } from "../api-response.js";
+import path from "node:path";
+import { readSourceBases } from "../plan-migration-state.js";
 import { isUuidV7, readPlanState } from "../plan-state.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -115,6 +117,7 @@ export class PlanStatusTimeoutError extends Error {
 /**
  * @typedef {object} PlanStatusOptions
  * @property {string} cwd
+ * @property {string} [revision]
  * @property {boolean} [wait]
  * @property {() => void} [throwIfStopped]
  * @property {typeof globalThis.fetch} [fetchFunction]
@@ -155,6 +158,7 @@ export class PlanStatusTimeoutError extends Error {
  */
 export async function readPlanStatus({
   cwd,
+  revision,
   wait = false,
   throwIfStopped,
   fetchFunction = globalThis.fetch,
@@ -166,10 +170,17 @@ export async function readPlanStatus({
   const state = readPlanState({ cwd, fileSystem });
   if (state.api_url === undefined || state.foundation_plan_etag === undefined) {
     throw new PlanStatusNotPushedError(
-      "The local Foundation Plan has not been pushed.",
+      "The local Foundation Plan has not been published.",
     );
   }
 
+  const expectedRevision =
+    revision ??
+    readSourceBases(
+      path.join(cwd, ".firstdraft"),
+      state.api_url,
+      state.project_id,
+    ).review_id;
   const endpoint = serviceEndpoint(SERVICE_ROUTES.readAnalysis, state.api_url, {
     project_id: state.project_id,
   });
@@ -251,6 +262,8 @@ export async function readPlanStatus({
     current = parsed;
     first ??= parsed;
     if (
+      (expectedRevision !== null &&
+        current.project.revision?.id !== expectedRevision) ||
       current.project.revision?.id !== first.project.revision?.id ||
       current.project.revision?.has_screens !==
         first.project.revision?.has_screens ||
@@ -801,4 +814,60 @@ function hasOwn(value, key) {
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** @param {Record<string,any>} check @param {string} projectId @param {string} source */
+export function parsePlanCheck(check, projectId, source) {
+  if (
+    !hasExactKeys(check, [
+      "status",
+      "source_sha256",
+      "diagnostics",
+      "gap_set",
+      "gap_set_sha256",
+    ]) ||
+    check.source_sha256 !== source ||
+    !Array.isArray(check.diagnostics) ||
+    !check.diagnostics.every(isStructuredDiagnostic)
+  )
+    return null;
+  const errors = check.diagnostics.some((d) => d.severity === "error");
+  const diagnostics = check.diagnostics.map(copyDiagnostic);
+  const { status, source_sha256, gap_set: gap, gap_set_sha256 } = check;
+  if (
+    status === "issues_found" &&
+    errors &&
+    gap === null &&
+    gap_set_sha256 === null
+  )
+    return {
+      status,
+      source_sha256,
+      diagnostics,
+      gap_set: null,
+      gap_set_sha256: null,
+    };
+  if (
+    status !== "valid" ||
+    errors ||
+    !isRecord(gap) ||
+    !isRecord(gap.project) ||
+    !isGraphVersion(gap.project.graph_version) ||
+    !isRecord(gap.analysis) ||
+    !isIdentifier(gap.analysis.release) ||
+    !isIdentifier(gap.compiler_release) ||
+    !isTarget(gap.target)
+  )
+    return null;
+  const gap_set = parseGapSet(gap, {
+    projectId,
+    graphVersion: gap.project.graph_version,
+    headSourceSha256: source,
+    analyzerRelease: gap.analysis.release,
+    compilerRelease: gap.compiler_release,
+    target: gap.target,
+  });
+  if (!gap_set || gap_set_sha256 !== sha256(canonicalGapSetSource(gap_set)))
+    return null;
+  return { status, source_sha256, diagnostics, gap_set, gap_set_sha256 };
 }

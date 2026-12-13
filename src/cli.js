@@ -5,7 +5,7 @@ import {
   isPlanDigest,
   etagDigest,
 } from "./plan-migration-state.js";
-import { fetchScreens } from "./commands/screens-fetch.js";
+import { fetchRevision } from "./commands/revision-fetch.js";
 import { parseArgs } from "node:util";
 
 import {
@@ -51,6 +51,7 @@ import {
   CompilationFailedError,
   CompilationLocalPlanChangedError,
   CompilationLocalStateError,
+  CompilationRequestJournalError,
   CompilationMaterializationError,
   CompilationNotSucceededError,
   CompilationNotPushedError,
@@ -103,22 +104,16 @@ import {
 } from "./commands/maintain.js";
 import {
   startProject,
-  publishScreens,
+  publishRevision,
   ScreenError,
-} from "./commands/screens.js";
+} from "./commands/revision-publish.js";
 import { initializePlan } from "./commands/plan-init.js";
 import {
   PlanSetupUnavailableError,
   readPlanSetup,
 } from "./commands/plan-setup.js";
-import {
-  PlanPushConfigurationError,
-  PlanPushLocalError,
-  PlanPushNetworkError,
-  PlanPushProtocolError,
-  PlanPushStateWriteError,
-  pushPlan,
-} from "./commands/plan-push.js";
+import { checkPlan } from "./commands/plan-check.js";
+import { projectStatus } from "./review-theme.js";
 import {
   PlanStatusChangedError,
   PlanStatusNotPushedError,
@@ -147,17 +142,22 @@ import {
   noteBody,
 } from "./commands/note.js";
 import { readLoginState, readReadiness } from "./commands/start.js";
-import { SERVICE_ROUTES } from "./api-response.js";
+import {
+  FirstDraftNetworkError,
+  FirstDraftProtocolError,
+  SERVICE_ROUTES,
+} from "./api-response.js";
 import { storedTokenReader } from "./credentials.js";
 import { isFileSystemError } from "./file-system.js";
 import { createPlanCompileProgressReporter } from "./plan-compile-progress.js";
 import {
   PlanStateBusyError,
+  PlanStateConfigurationError,
+  PlanStateLocalError,
   CompilationNotRecordedError,
   CompilationRecordWriteError,
   PlanStateNotPushedError,
   isUuidV7,
-  isStrongEtag,
   readPinnedOrApplicationProject,
   readPinnedProject,
   readRecordedCompilation,
@@ -185,15 +185,16 @@ Usage:
 Commands:
   account      Show whether this account sends reports
   compilation  Inspect, download, and cancel Compilations
+  compile      Compile the approved Revision and Analysis
   generate     Generate local values
   login        Log in to First Draft and save a token
   logout       Revoke and remove the saved token
   maintain     List, inspect, and act on a deployed application's items
   note         Send a note about a problem with First Draft
   plan         Work with Foundation Plans
-  project      Start or reopen a hosted Project
+  project      Start or inspect a hosted Project
   report       Send a progress or failure report to First Draft
-  screens      Publish a board or fetch a published review’s sources
+  revision     Publish, inspect, fetch, or read setup for a Revision
   start        Check versions, login, and reports before other work
 
 Options:
@@ -275,11 +276,11 @@ Environment:
   FIRSTDRAFT_API_TOKEN          Authenticate production or custom API origins
   FIRSTDRAFT_STAGING_API_TOKEN  Authenticate staging.firstdraft.com
 
-The command first reads the account at the origin pinned by a successful plan
-push. With reports on, it prints the exact report, then sends it once there.
+The command first reads the account at the pinned Project origin.
+With reports on, it prints the exact report, then sends it once there.
 With reports off, it sends no report and still exits 0. Without
 <compilation-id>, the report names the Compilation the CLI last recorded for
-the Project when plan compile or compilation download wrote its code.
+the Project when compile or compilation download wrote its code.
 `;
 
 const REPORT_FAILURE_HELP = `First Draft CLI
@@ -309,12 +310,12 @@ Environment:
 The command keeps each field only in its shape: an RSpec run of the
 application's specs, a Ruby constant, frames in the application's files,
 version numbers, and the plain words of free text. It first reads the account
-at the origin pinned by a successful plan push; a deployed_error without
+at the pinned Project origin. A deployed_error without
 planning state uses the origin login selects. With reports on, it prints the
 exact report and what it left out, then sends it once there. With reports off,
 it sends no report and still exits 0. Run it from the generated application's
 root. Without <compilation-id>, the report names the Compilation the CLI last
-recorded for the Project when plan compile or compilation download wrote its
+recorded for the Project when compile or compilation download wrote its
 code. A deployed_error, an error in a deployed copy of the application, needs
 --item and takes no --message: the item's evidence can hold end users' text.
 `;
@@ -332,14 +333,14 @@ Commands:
 Options:
   -h, --help  Show help
 
-A note belongs to the Project, so it can be sent only after the Plan's first
-push. Each note command reads the account first and sends nothing while
+A note belongs to the Project, so it can be sent only after the first
+publication. Each note command reads the account first and sends nothing while
 reports are off.
 `;
 
 const NOTE_TRAILER = `Each text keeps the plain words of its first line, at most 300 characters.
-The command first reads the account at the origin pinned by a successful plan
-push. With reports on, it prints the exact note and what it left out, then
+The command first reads the account at the pinned Project origin.
+With reports on, it prints the exact note and what it left out, then
 sends it once there. With reports off, it sends no note and still exits 0.
 `;
 
@@ -405,7 +406,7 @@ Options:
 
 ${NOTE_ENVIRONMENT}
 Without --compilation-id, a note about generated code names the Compilation
-the CLI last recorded for the Project when plan compile or compilation
+the CLI last recorded for the Project when compile or compilation
 download wrote its code.
 ${NOTE_TRAILER}`;
 
@@ -418,10 +419,7 @@ Commands:
   init     Create a local empty Foundation Plan
   fetch    Save exact hosted Plan bytes to a new file
   migrate  Preview or apply a hosted Plan migration
-  push     Send the local Foundation Plan to First Draft
-  status   Read the current whole-graph analysis status
-  setup    Read the setup steps for a reviewed Foundation Plan
-  compile  Compile the approved Revision and Analysis
+  check    Check a Plan privately without publishing it
 
 Options:
   -h, --help  Show help
@@ -466,32 +464,14 @@ The command derives the same application key used by name-only plan init.
 Generated keys are at most 63 ASCII bytes.
 `;
 
-const PLAN_PUSH_HELP = `First Draft CLI
-
-Usage:
-  firstdraft plan push [--if-match <etag>]
-
-Options:
-      --if-match <etag>  Push against the exact Head reconciled locally
-      --staging  Use staging; reject a different saved origin
-  -h, --help     Show help
-
-Environment:
-  FIRSTDRAFT_API_TOKEN          Authenticate production or custom API origins
-  FIRSTDRAFT_STAGING_API_TOKEN  Authenticate staging.firstdraft.com
-  FIRSTDRAFT_API_URL            Override the initial API origin
-
-The first successful push saves its API origin in .firstdraft/state.json.
-Later pushes reject a different origin.
-`;
-
 const PLAN_STATUS_HELP = `First Draft CLI
 
 Usage:
-  firstdraft plan status [--wait]
+  firstdraft revision status [--revision <uuid>] [--wait]
 
 Options:
       --staging  Use staging; reject a different saved origin
+      --revision  Require this Revision (defaults to the last local base)
       --wait     Poll until the current analysis reaches a terminal status
   -h, --help     Show help
 
@@ -508,18 +488,18 @@ A null project.revision means there is no matching review to approve.
 const PLAN_SETUP_HELP = `First Draft CLI
 
 Usage:
-  firstdraft plan setup [--revision <review-id>] [--workshop] [--staging]
+  firstdraft revision setup [--revision <review-id>] [--workshop] [--staging]
 
 Read the Project's setup steps and print the link to the same list in First Draft.
-Use --revision to reopen a specific screen review. Without it, First Draft
-selects the latest published review or the current Plan for a Plan-only Project.
+Use --revision to reopen a specific Revision. Without it, First Draft
+selects the latest publication.
 Use --workshop when the participant will preview their iPhone app in Revyl.
 `;
 
 const PLAN_COMPILE_HELP = `First Draft CLI
 
 Usage:
-  firstdraft plan compile --revision <uuid> --analysis <uuid> [--output <absent-directory|.>]
+  firstdraft compile --revision <uuid> --analysis <uuid> [--output <absent-directory|.>]
 
 Options:
       --revision <uuid>              Approved Project Revision ID
@@ -533,7 +513,7 @@ Environment:
   FIRSTDRAFT_STAGING_API_TOKEN  Authenticate staging.firstdraft.com
   FIRSTDRAFT_API_URL            Must match the saved API origin when set
 
-Publish first with plan push or screens publish. Run plan status --wait.
+Publish first with revision publish. Run revision status --wait.
 Show the owner project.revision.id and analysis.id with the reviewed work.
 After approval, pass those exact IDs, including for a Plan without Screens.
 Compile checks the local Plan and any selected Screens. It never publishes
@@ -610,7 +590,7 @@ Environment:
 The command asks First Draft once to cancel a queued or running Compilation of
 the local Project and prints the cancelled Compilation. Cancelling it again
 prints the same result; a succeeded or failed Compilation is not changed.
-Once cancelled, it no longer blocks plan push or plan compile.
+Once cancelled, it no longer blocks revision publish or compile.
 `;
 
 const MAINTAIN_HELP = `First Draft CLI
@@ -639,7 +619,7 @@ Without a command, it first reads the account, then prints the Environment's
 open items, most severe first, 200 per page; next_page names the next page or
 is null. When reports are on, it also says on standard error when to send a
 failure report about an error item. Maintain commands use the API origin
-pinned by a successful plan push. Without planning state here, they read the
+pinned by publication. Without planning state here, they read the
 Project from .firstdraft/gaps.json and use --staging, FIRSTDRAFT_API_URL, or
 production.
 `;
@@ -816,13 +796,6 @@ const PLAN_INIT_INVALID_ARGUMENTS_DETAIL =
 const PLAN_INIT_FAILED_DETAIL =
   "Could not initialize .firstdraft. The directory may be incomplete; no existing files were overwritten.";
 const PLAN_INIT_SUCCESS = "Initialized .firstdraft/foundation-plan.json.\n";
-const PLAN_PUSH_INVALID_ARGUMENTS_DETAIL =
-  "Invalid arguments. Run 'firstdraft plan push --help' for usage.";
-const PLAN_PUSH_LOCAL_INPUT_UNREADABLE_DETAIL =
-  "Could not read the local First Draft Plan or state. No network request was made. Preserve the local files for manual recovery.";
-const PLAN_PUSH_REQUEST_OUTCOME_UNKNOWN_DETAIL =
-  "The Plan may have been accepted, but the response could not be verified, so local state was not changed. Run the same command once more, with the same options and environment. If First Draft rejects it with status 412, the create or update precondition no longer matches. The first push may have landed, or another writer may have changed the Head. In a previously pushed folder, reconcile the signed-in Head download at /projects/<project-id>/foundation-plan?download=1 and push with --if-match and its complete ETag. For an initial push that never saved an ETag, start a new Project: run 'firstdraft plan init --name <name>' in a new folder, copy this .firstdraft/foundation-plan.json over the new one, and push from there to this folder's origin: the api_url in its .firstdraft/state.json, or, when a first push never saved one, the origin that push used. Use --staging for staging or the same FIRSTDRAFT_API_URL for a custom origin.";
-const PLAN_PUSH_SERVER_REJECTED_DETAIL = "First Draft rejected the Plan.";
 const AUTHENTICATION_REQUIRED_DETAIL =
   "First Draft authentication is required. Run 'firstdraft login' for the same environment, or set FIRSTDRAFT_API_TOKEN for production or custom origins, or FIRSTDRAFT_STAGING_API_TOKEN for staging.";
 const LOGIN_INVALID_ARGUMENTS_DETAIL =
@@ -844,11 +817,11 @@ const CREDENTIALS_LOCKED_RECOVERY =
 const LOGOUT_FAILED_DETAIL =
   "The credentials file could not be read, so no token was revoked or removed. Repair or remove it, then retry.";
 const PLAN_STATUS_INVALID_ARGUMENTS_DETAIL =
-  "Invalid arguments. Run 'firstdraft plan status --help' for usage.";
+  "Invalid arguments. Run 'firstdraft revision status --help' for usage.";
 const PLAN_STATUS_LOCAL_INPUT_UNREADABLE_DETAIL =
   "Could not read valid local First Draft state. No network request was made. Run 'firstdraft plan init' if this directory is not initialized; otherwise repair the private state before retrying.";
 const PLAN_STATUS_NOT_PUSHED_DETAIL =
-  "Publish with 'firstdraft plan push' or 'firstdraft screens publish' before requesting analysis status.";
+  "Publish with 'firstdraft revision publish' before requesting analysis status.";
 const PLAN_STATUS_UNAVAILABLE_DETAIL =
   "Could not verify the current analysis status. Retry this read-only request a bounded number of times; if it keeps failing, inspect the API origin pinned in .firstdraft/state.json.";
 const PLAN_STATUS_INVALID_RESPONSE_DETAIL =
@@ -856,25 +829,25 @@ const PLAN_STATUS_INVALID_RESPONSE_DETAIL =
 const PLAN_STATUS_SERVER_REJECTED_DETAIL =
   "First Draft rejected the analysis status request.";
 const PLAN_STATUS_CHANGED_DETAIL =
-  "The current Revision or Analysis changed while waiting. Run 'firstdraft plan status --wait' again and review the current pair.";
+  "The current Revision or Analysis changed while waiting. Run 'firstdraft revision status --wait' again and review the current pair.";
 const PLAN_STATUS_TIMEOUT_DETAIL =
-  "The current analysis is still processing after the bounded wait. Run 'firstdraft plan status --wait' again to continue waiting.";
+  "The current analysis is still processing after the bounded wait. Run 'firstdraft revision status --wait' again to continue waiting.";
 const PLAN_COMPILE_INVALID_ARGUMENTS_DETAIL =
-  "Invalid arguments. Run 'firstdraft plan compile --help' for usage.";
+  "Invalid arguments. Run 'firstdraft compile --help' for usage.";
 const PLAN_COMPILE_LOCAL_INPUT_UNREADABLE_DETAIL =
   "Could not read the local First Draft Plan or state. No Compilation was requested. Preserve the local files for manual recovery.";
 const PLAN_COMPILE_NOT_PUSHED_DETAIL =
-  "Publish the Plan with 'firstdraft plan push' or 'firstdraft screens publish', then review the Revision and Analysis before compiling.";
+  "Publish the Plan with 'firstdraft revision publish', then review the Revision and Analysis before compiling.";
 const PLAN_COMPILE_ANALYSIS_REJECTED_DETAIL =
   "First Draft rejected the current analysis status request.";
 const PLAN_COMPILE_REVIEW_CHANGED_DETAIL =
-  "The approved Revision and Analysis no longer match the current review. Run 'firstdraft plan status --wait', reconcile any changes and obtain approval for the exact pair before compiling.";
+  "The approved Revision and Analysis no longer match the current review. Run 'firstdraft revision status --wait', reconcile any changes and obtain approval for the exact pair before compiling.";
 const PLAN_COMPILE_ANALYSIS_NOT_VALID_DETAIL =
   "The current Foundation Plan analysis is not valid. Inspect its status and diagnostics before compiling again.";
 const PLAN_COMPILE_LOCAL_PLAN_CHANGED_DETAIL =
   "The local Plan differs from the reviewed Plan. Restore the reviewed bytes or publish the changes and obtain approval for the new Revision and Analysis.";
 const PLAN_COMPILE_DIRECT_REQUEST_OUTCOME_UNKNOWN_DETAIL =
-  "A Compilation may have started, but its response could not be verified. Run the same command once more, with the same options and environment. If First Draft answers compilation_active, check the Compilation it names with 'firstdraft compilation status', and cancel it with 'firstdraft compilation cancel' only if it is stuck.";
+  "The Compilation start could not be verified. Retry the same approved pair in this folder with the same options. The saved request ID recovers an accepted start. Stop if the pair changed.";
 const PLAN_COMPILE_DIRECT_START_REJECTED_DETAIL =
   "First Draft rejected the direct Compilation request.";
 const PLAN_COMPILE_DIRECT_STATUS_UNAVAILABLE_DETAIL =
@@ -884,7 +857,7 @@ const PLAN_COMPILE_DIRECT_STATUS_INVALID_DETAIL =
 const PLAN_COMPILE_DIRECT_CHANGED_DETAIL =
   "The pinned Compilation changed while being polled. The command stopped without downloading an artifact.";
 const PLAN_COMPILE_DIRECT_TIMEOUT_DETAIL =
-  "The retained Compilation is still processing after the bounded ten-minute wait. Use current.compilation.id with 'firstdraft compilation status'; do not rerun 'firstdraft plan compile' or start another Compilation.";
+  "The retained Compilation is still processing after the bounded ten-minute wait. Use current.compilation.id with 'firstdraft compilation status'; do not rerun 'firstdraft compile' or start another Compilation.";
 const PLAN_COMPILE_DIRECT_FAILED_DETAIL =
   "The pinned Compilation failed. No artifact was downloaded or materialized.";
 const PLAN_COMPILE_DIRECT_CANCELLED_DETAIL =
@@ -898,7 +871,7 @@ const COMPILATION_CANCEL_INVALID_ARGUMENTS_DETAIL =
 const COMPILATION_LOCAL_INPUT_UNREADABLE_DETAIL =
   "Could not read valid local First Draft state. No network request was made.";
 const COMPILATION_NOT_PUSHED_DETAIL =
-  "The local Project has no accepted Plan. Run 'firstdraft plan push' or publish its screens first.";
+  "The local Project has no accepted Plan. Run 'firstdraft revision publish' first.";
 const COMPILATION_STATUS_UNAVAILABLE_DETAIL =
   "Could not read the requested Compilation status. This read-only request is safe to retry.";
 const COMPILATION_STATUS_INVALID_DETAIL =
@@ -942,7 +915,7 @@ const MAINTAIN_ASK_OWNER_INVALID_ARGUMENTS_DETAIL =
 const MAINTAIN_LOCAL_INPUT_UNREADABLE_DETAIL =
   "Could not read valid local First Draft state. No network request was made. Run this command from the application's folder, where the CLI reads the Project from .firstdraft/gaps.json or from the state archived at .firstdraft/design, or from the directory whose .firstdraft holds the Project's state.";
 const MAINTAIN_NOT_PUSHED_DETAIL =
-  "The local Project has no accepted Plan. Run 'firstdraft plan push' or publish its screens first.";
+  "The local Project has no accepted Plan. Run 'firstdraft revision publish' first.";
 const MAINTAIN_REJECTED_DETAIL =
   "First Draft rejected the request; response.code says why. environment_not_found or item_not_found means First Draft found no such Environment or item for this Project and account. item_already_resolved means nothing changed.";
 const MAINTAIN_UNAVAILABLE_DETAIL =
@@ -976,11 +949,11 @@ const REPORT_ACCOUNT_UNAVAILABLE_DETAIL =
 const REPORT_ACCOUNT_INVALID_RESPONSE_DETAIL =
   "First Draft returned an invalid account response, so no report was sent. Continue without it.";
 const REPORT_NOT_RECORDED_DETAIL =
-  "No Compilation is recorded for this Project, so nothing was sent. 'firstdraft plan compile' and 'firstdraft compilation download' record the one whose code they write; to name one yourself, put its compilation.id right after 'report progress' or 'report failure'.";
+  "No Compilation is recorded for this Project, so nothing was sent. 'firstdraft compile' and 'firstdraft compilation download' record the one whose code they write; to name one yourself, put its compilation.id right after 'report progress' or 'report failure'.";
 const REPORT_FROM_APPLICATION_NOT_RECORDED_DETAIL =
   "No First Draft planning folder is here, so the CLI read the Project from .firstdraft/gaps.json, which records no Compilation, and nothing was sent. To name the Compilation the deployed code came from, put its compilation.id right after 'report failure'; otherwise continue without the report.";
 const NOTE_NOT_RECORDED_DETAIL =
-  "No Compilation is recorded for this Project, so nothing was sent. 'firstdraft plan compile' and 'firstdraft compilation download' record the one whose code they write; to name one yourself, pass its compilation.id with --compilation-id.";
+  "No Compilation is recorded for this Project, so nothing was sent. 'firstdraft compile' and 'firstdraft compilation download' record the one whose code they write; to name one yourself, pass its compilation.id with --compilation-id.";
 const NOTE_REJECTED_DETAIL =
   "First Draft rejected the note, so it was not kept; response.code says why. Continue without it.";
 const NOTE_UNAVAILABLE_DETAIL =
@@ -992,7 +965,7 @@ const NOTE_ACCOUNT_INVALID_RESPONSE_DETAIL =
 const PINNED_LOCAL_INPUT_UNREADABLE_DETAIL =
   "Could not read valid local First Draft state, so nothing was sent. Run the command from the generated application's root after root adoption, or from the Project's directory.";
 const PINNED_NOT_PUSHED_DETAIL =
-  "The local Project has no accepted Plan, so nothing was sent. Run 'firstdraft plan push' or publish its screens first.";
+  "The local Project has no accepted Plan, so nothing was sent. Run 'firstdraft revision publish' first.";
 
 /**
  * @typedef {object} Writer
@@ -1010,8 +983,7 @@ const PINNED_NOT_PUSHED_DETAIL =
  * @property {() => string} [createUuid]
  * @property {import("./commands/plan-init.js").FileSystem} [fileSystem]
  * @property {typeof globalThis.fetch} [fetchFunction]
- * @property {import("./commands/plan-push.js").PlanPushFileSystem} [planPushFileSystem]
- * @property {() => string} [createTemporaryId]
+ * @property {import("./plan-state.js").PlanStateFileSystem} [planStateFileSystem]
  * @property {(timeoutMs?: number) => AbortSignal} [createRequestSignal]
  * @property {(delayMs: number) => Promise<void>} [planStatusSleep]
  * @property {() => number} [planStatusNow]
@@ -1042,8 +1014,7 @@ const PINNED_NOT_PUSHED_DETAIL =
  * @property {() => string} createUuid
  * @property {import("./commands/plan-init.js").FileSystem} [fileSystem]
  * @property {typeof globalThis.fetch} [fetchFunction]
- * @property {import("./commands/plan-push.js").PlanPushFileSystem} [planPushFileSystem]
- * @property {() => string} [createTemporaryId]
+ * @property {import("./plan-state.js").PlanStateFileSystem} [planStateFileSystem]
  * @property {(timeoutMs?: number) => AbortSignal} [createRequestSignal]
  * @property {(delayMs: number) => Promise<void>} [planStatusSleep]
  * @property {() => number} [planStatusNow]
@@ -1063,7 +1034,7 @@ const PINNED_NOT_PUSHED_DETAIL =
  */
 
 /**
- * @typedef {Omit<CommandOptions, "cwd" | "createUuid"> & {cwd?: string, getCwd: () => string}} PlanCommandOptions
+ * @typedef {Omit<CommandOptions, "cwd" | "createUuid"> & {group:string, cwd?: string, getCwd: () => string}} PlanCommandOptions
  */
 
 /**
@@ -1071,7 +1042,7 @@ const PINNED_NOT_PUSHED_DETAIL =
  */
 
 /**
- * @typedef {Omit<CommandOptions, "cwd" | "createProjectId" | "createUuid" | "fileSystem" | "createTemporaryId" | "planStatusSleep" | "planStatusNow" | "planCompileReadStatus" | "planCompileDownload"> & {cwd?: string, getCwd: () => string}} CompilationCommandOptions
+ * @typedef {Omit<CommandOptions, "cwd" | "createProjectId" | "createUuid" | "fileSystem" | "planStatusSleep" | "planStatusNow" | "planCompileReadStatus" | "planCompileDownload"> & {cwd?: string, getCwd: () => string}} CompilationCommandOptions
  */
 
 /**
@@ -1083,7 +1054,7 @@ const PINNED_NOT_PUSHED_DETAIL =
  */
 
 /**
- * @typedef {AccountCommandOptions & {cwd?: string, getCwd: () => string, planPushFileSystem?: import("./commands/plan-push.js").PlanPushFileSystem}} ServiceCommandOptions
+ * @typedef {AccountCommandOptions & {cwd?: string, getCwd: () => string, planStateFileSystem?: import("./plan-state.js").PlanStateFileSystem}} ServiceCommandOptions
  */
 
 /** @param {RunOptions} options */
@@ -1097,8 +1068,7 @@ export async function run({
   createUuid = generateUuidV7,
   fileSystem,
   fetchFunction,
-  planPushFileSystem,
-  createTemporaryId,
+  planStateFileSystem,
   createRequestSignal,
   planStatusSleep,
   planStatusNow,
@@ -1174,7 +1144,7 @@ export async function run({
       cwd,
       getCwd,
       fetchFunction,
-      planPushFileSystem,
+      planStateFileSystem,
       createRequestSignal,
       apiUrl,
       apiToken,
@@ -1185,8 +1155,12 @@ export async function run({
     });
   }
 
-  if (argv[0] === "project" || argv[0] === "screens") {
-    return runScreenCommand({
+  if (
+    argv[0] === "project" ||
+    (argv[0] === "plan" && argv[1] === "check") ||
+    (argv[0] === "revision" && !["status", "setup"].includes(argv[1] ?? ""))
+  ) {
+    return runPublicationCommand({
       argv,
       stdout,
       stderr,
@@ -1211,8 +1185,9 @@ export async function run({
     });
   }
 
-  if (argv[0] === "plan") {
+  if (argv[0] === "plan" || argv[0] === "revision" || argv[0] === "compile") {
     return runPlan({
+      group: argv[0],
       argv: argv.slice(1),
       stdout,
       stderr,
@@ -1221,8 +1196,7 @@ export async function run({
       createProjectId,
       fileSystem,
       fetchFunction,
-      planPushFileSystem,
-      createTemporaryId,
+      planStateFileSystem,
       createRequestSignal,
       planStatusSleep,
       planStatusNow,
@@ -1247,7 +1221,7 @@ export async function run({
       cwd,
       getCwd,
       fetchFunction,
-      planPushFileSystem,
+      planStateFileSystem,
       createRequestSignal,
       compilationSleep,
       compilationNow,
@@ -1267,7 +1241,7 @@ export async function run({
       stderr,
       cwd: cwd ?? getCwd(),
       fetchFunction,
-      planPushFileSystem,
+      planStateFileSystem,
       createRequestSignal,
       apiUrl,
       apiToken,
@@ -1326,6 +1300,7 @@ function runRoot({ argv, stdout, stderr }) {
 
 /** @param {PlanCommandOptions} options */
 async function runPlan({
+  group,
   argv,
   stdout,
   stderr,
@@ -1334,8 +1309,7 @@ async function runPlan({
   createProjectId,
   fileSystem,
   fetchFunction,
-  planPushFileSystem,
-  createTemporaryId,
+  planStateFileSystem,
   createRequestSignal,
   planStatusSleep,
   planStatusNow,
@@ -1350,7 +1324,7 @@ async function runPlan({
   credentials,
   service,
 }) {
-  if (argv[0] === "init") {
+  if (group === "plan" && argv[0] === "init") {
     return runPlanInit({
       argv: argv.slice(1),
       stdout,
@@ -1361,33 +1335,14 @@ async function runPlan({
     });
   }
 
-  if (argv[0] === "push") {
-    return runPlanPush({
-      argv: argv.slice(1),
-      stdout,
-      stderr,
-      cwd: cwd ?? getCwd(),
-      fetchFunction,
-      planPushFileSystem,
-      createTemporaryId,
-      createRequestSignal,
-      apiUrl,
-      apiToken,
-      stagingApiToken,
-      staging,
-      credentials,
-      service,
-    });
-  }
-
-  if (argv[0] === "status") {
+  if (group === "revision" && argv[0] === "status") {
     return runPlanStatus({
       argv: argv.slice(1),
       stdout,
       stderr,
       cwd: cwd ?? getCwd(),
       fetchFunction,
-      planPushFileSystem,
+      planStateFileSystem,
       createRequestSignal,
       planStatusSleep,
       planStatusNow,
@@ -1400,7 +1355,7 @@ async function runPlan({
     });
   }
 
-  if (argv[0] === "fetch" || argv[0] === "migrate") {
+  if (group === "plan" && (argv[0] === "fetch" || argv[0] === "migrate")) {
     const command = argv[0] === "fetch" ? runPlanFetch : runPlanMigrate;
     return command({
       argv: argv.slice(1),
@@ -1419,7 +1374,7 @@ async function runPlan({
     });
   }
 
-  if (argv[0] === "setup") {
+  if (group === "revision" && argv[0] === "setup") {
     return runPlanSetup({
       argv: argv.slice(1),
       stdout,
@@ -1437,14 +1392,14 @@ async function runPlan({
     });
   }
 
-  if (argv[0] === "compile") {
+  if (group === "compile") {
     return runPlanCompile({
-      argv: argv.slice(1),
+      argv,
       stdout,
       stderr,
       cwd: cwd ?? getCwd(),
       fetchFunction,
-      planPushFileSystem,
+      planStateFileSystem,
       createRequestSignal,
       compilationSleep,
       compilationNow,
@@ -1495,7 +1450,7 @@ async function runCompilation({
   cwd,
   getCwd,
   fetchFunction,
-  planPushFileSystem,
+  planStateFileSystem,
   createRequestSignal,
   compilationSleep,
   compilationNow,
@@ -1513,7 +1468,7 @@ async function runCompilation({
       stderr,
       cwd: cwd ?? getCwd(),
       fetchFunction,
-      planPushFileSystem,
+      planStateFileSystem,
       createRequestSignal,
       compilationSleep,
       compilationNow,
@@ -1533,7 +1488,7 @@ async function runCompilation({
       stderr,
       cwd: cwd ?? getCwd(),
       fetchFunction,
-      planPushFileSystem,
+      planStateFileSystem,
       createRequestSignal,
       apiUrl,
       apiToken,
@@ -1551,7 +1506,7 @@ async function runCompilation({
       stderr,
       cwd: cwd ?? getCwd(),
       fetchFunction,
-      planPushFileSystem,
+      planStateFileSystem,
       createRequestSignal,
       apiUrl,
       apiToken,
@@ -1591,7 +1546,7 @@ async function runCompilation({
 }
 
 /**
- * @param {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planPushFileSystem" | "createRequestSignal" | "compilationSleep" | "compilationNow" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} options
+ * @param {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planStateFileSystem" | "createRequestSignal" | "compilationSleep" | "compilationNow" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} options
  */
 async function runCompilationStatus({
   argv,
@@ -1599,7 +1554,7 @@ async function runCompilationStatus({
   stderr,
   cwd,
   fetchFunction,
-  planPushFileSystem,
+  planStateFileSystem,
   createRequestSignal,
   compilationSleep,
   compilationNow,
@@ -1659,7 +1614,7 @@ async function runCompilationStatus({
         compilationId,
         wait: parsed.values.wait,
         fetchFunction: authentication.fetchFunction,
-        fileSystem: planPushFileSystem,
+        fileSystem: planStateFileSystem,
         createRequestSignal,
         sleep: compilationSleep,
         now: compilationNow,
@@ -1675,7 +1630,7 @@ async function runCompilationStatus({
 }
 
 /**
- * @param {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planPushFileSystem" | "createRequestSignal" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} options
+ * @param {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planStateFileSystem" | "createRequestSignal" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} options
  */
 async function runCompilationDownload({
   argv,
@@ -1683,7 +1638,7 @@ async function runCompilationDownload({
   stderr,
   cwd,
   fetchFunction,
-  planPushFileSystem,
+  planStateFileSystem,
   createRequestSignal,
   apiUrl,
   apiToken,
@@ -1753,7 +1708,7 @@ async function runCompilationDownload({
         compilationId,
         output,
         fetchFunction: authentication.fetchFunction,
-        fileSystem: planPushFileSystem,
+        fileSystem: planStateFileSystem,
         createRequestSignal,
       }),
     );
@@ -1836,7 +1791,7 @@ async function runCompilationDownload({
 }
 
 /**
- * @param {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planPushFileSystem" | "createRequestSignal" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} options
+ * @param {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planStateFileSystem" | "createRequestSignal" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} options
  */
 async function runCompilationCancel({
   argv,
@@ -1844,7 +1799,7 @@ async function runCompilationCancel({
   stderr,
   cwd,
   fetchFunction,
-  planPushFileSystem,
+  planStateFileSystem,
   createRequestSignal,
   apiUrl,
   apiToken,
@@ -1900,7 +1855,7 @@ async function runCompilationCancel({
         cwd,
         compilationId,
         fetchFunction: authentication.fetchFunction,
-        fileSystem: planPushFileSystem,
+        fileSystem: planStateFileSystem,
         createRequestSignal,
       }),
     );
@@ -1968,7 +1923,7 @@ function writeCompilationReadError(writer, error, throwUnknown = true) {
     return 1;
   }
 
-  if (error instanceof PlanPushConfigurationError) {
+  if (error instanceof PlanStateConfigurationError) {
     writeJson(writer, {
       error: "invalid_configuration",
       detail: error.message,
@@ -1976,7 +1931,7 @@ function writeCompilationReadError(writer, error, throwUnknown = true) {
     return 2;
   }
 
-  if (error instanceof PlanPushLocalError) {
+  if (error instanceof PlanStateLocalError) {
     writeJson(writer, {
       error: "local_input_unreadable",
       detail: COMPILATION_LOCAL_INPUT_UNREADABLE_DETAIL,
@@ -2042,7 +1997,7 @@ function writeCompilationReadError(writer, error, throwUnknown = true) {
 }
 
 /**
- * @typedef {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planPushFileSystem" | "createRequestSignal" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} MaintainCommandOptions
+ * @typedef {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planStateFileSystem" | "createRequestSignal" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} MaintainCommandOptions
  */
 
 /** @param {MaintainCommandOptions} options */
@@ -2377,7 +2332,7 @@ async function runMaintainRequest(options, stagingOption, send) {
     }
     const context = readMaintainContext({
       cwd: options.cwd,
-      fileSystem: options.planPushFileSystem,
+      fileSystem: options.planStateFileSystem,
       selectOrigin: () =>
         resolveLoginOrigin({
           apiUrl: options.apiUrl,
@@ -2405,7 +2360,7 @@ async function runMaintainRequest(options, stagingOption, send) {
       return 1;
     }
 
-    if (error instanceof PlanPushConfigurationError) {
+    if (error instanceof PlanStateConfigurationError) {
       writeJson(stderr, {
         error: "invalid_configuration",
         detail: error.message,
@@ -2413,7 +2368,7 @@ async function runMaintainRequest(options, stagingOption, send) {
       return 2;
     }
 
-    if (error instanceof PlanPushLocalError) {
+    if (error instanceof PlanStateLocalError) {
       writeJson(stderr, {
         error: "local_input_unreadable",
         detail: MAINTAIN_LOCAL_INPUT_UNREADABLE_DETAIL,
@@ -2885,7 +2840,7 @@ function selectLoginOrigin(stderr, options) {
   try {
     return resolveLoginOrigin(options);
   } catch (error) {
-    if (!(error instanceof PlanPushConfigurationError)) throw error;
+    if (!(error instanceof PlanStateConfigurationError)) throw error;
 
     writeJson(stderr, {
       error: "invalid_configuration",
@@ -3042,169 +2997,6 @@ function runGenerateApplicationKey({ argv, stdout, stderr }) {
   return 0;
 }
 
-/**
- * @param {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planPushFileSystem" | "createTemporaryId" | "createRequestSignal" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} options
- */
-async function runPlanPush({
-  argv,
-  stdout,
-  stderr,
-  cwd,
-  fetchFunction,
-  planPushFileSystem,
-  createTemporaryId,
-  createRequestSignal,
-  apiUrl,
-  apiToken,
-  stagingApiToken,
-  staging,
-  credentials,
-  service,
-}) {
-  const parsed = parseArguments(() =>
-    parseArgs({
-      args: [...argv],
-      options: {
-        staging: { type: "boolean" },
-        "if-match": { type: "string" },
-        help: { type: "boolean", short: "h" },
-      },
-      allowPositionals: false,
-      strict: true,
-      tokens: true,
-    }),
-  );
-
-  if (
-    !parsed ||
-    repeatedValueOption(parsed.tokens) ||
-    (parsed.values["if-match"] !== undefined &&
-      !isStrongEtag(parsed.values["if-match"]))
-  ) {
-    writeJson(stderr, {
-      error: "invalid_arguments",
-      detail: PLAN_PUSH_INVALID_ARGUMENTS_DETAIL,
-    });
-    return 2;
-  }
-
-  if (parsed.values.help) {
-    stdout.write(PLAN_PUSH_HELP);
-    return 0;
-  }
-
-  let result;
-  try {
-    const authentication = authenticateApiCommand({
-      fetchFunction: service.fetch(fetchFunction),
-      apiUrl,
-      apiToken,
-      stagingApiToken,
-      staging: staging || parsed.values.staging,
-      readStoredTokens: storedTokenReader(credentials),
-    });
-    if (authentication === null) {
-      writeAuthenticationRequired(stderr);
-      return 1;
-    }
-    result = await service.settle(
-      pushPlan({
-        cwd,
-        ifMatch: parsed.values["if-match"],
-        apiUrl: authentication.apiUrl,
-        fetchFunction: authentication.fetchFunction,
-        fileSystem: planPushFileSystem,
-        createTemporaryId,
-        createRequestSignal,
-      }),
-    );
-  } catch (error) {
-    const stopStatus = writeServiceStop(stderr, error);
-    if (stopStatus !== null) return stopStatus;
-
-    if (error instanceof ApiAuthenticationRequiredError) {
-      writeAuthenticationRequired(stderr);
-      return 1;
-    }
-
-    if (error instanceof PlanPushConfigurationError) {
-      writeJson(stderr, {
-        error: "invalid_configuration",
-        detail: error.message,
-      });
-      return 2;
-    }
-
-    if (error instanceof PlanPushLocalError) {
-      writeJson(stderr, {
-        error: "local_input_unreadable",
-        detail:
-          error instanceof PlanStateBusyError
-            ? error.message
-            : PLAN_PUSH_LOCAL_INPUT_UNREADABLE_DETAIL,
-      });
-      return 1;
-    }
-
-    if (
-      error instanceof PlanPushNetworkError ||
-      error instanceof PlanPushProtocolError
-    ) {
-      writeJson(stderr, {
-        error: "request_outcome_unknown",
-        detail: PLAN_PUSH_REQUEST_OUTCOME_UNKNOWN_DETAIL,
-        ...(typeof error.status === "number" ? { status: error.status } : {}),
-      });
-      return 1;
-    }
-
-    if (error instanceof PlanPushStateWriteError) {
-      writeJson(stderr, {
-        error: "local_state_not_saved",
-        detail:
-          "The Plan was accepted, but its ETag could not be saved. Do not push again until local state is repaired.",
-        recovery_state: error.recoveryState,
-      });
-      return 1;
-    }
-
-    throw error;
-  }
-
-  if (!("etag" in result)) {
-    if (result.responseKind === null) {
-      writeJson(stderr, {
-        error: "request_outcome_unknown",
-        detail: PLAN_PUSH_REQUEST_OUTCOME_UNKNOWN_DETAIL,
-        status: result.status,
-      });
-      return 1;
-    }
-
-    const response = safeRejectedResponse(result.responseKind, result.body);
-    if (isAuthenticationProblem(result.status, response)) {
-      writeAuthenticationRequired(stderr, result.status, response);
-      return 1;
-    }
-    writeJson(stderr, {
-      error: "server_rejected",
-      detail: PLAN_PUSH_SERVER_REJECTED_DETAIL,
-      status: result.status,
-      ...(response ? { response } : {}),
-    });
-    return 1;
-  }
-
-  writeJson(stdout, {
-    outcome: result.outcome,
-    etag: result.etag,
-    project: result.body.project,
-    foundation_plan: result.body.foundation_plan,
-    diagnostics: result.body.diagnostics,
-  });
-  return 0;
-}
-
 /** @param {ServiceCommandOptions} options */
 async function runPlanMigrate(options) {
   const { argv, stdout, stderr, service } = options;
@@ -3357,7 +3149,7 @@ function writePlanRecoveryError(stderr, error, kind, apply) {
     });
     return 1;
   }
-  if (error instanceof PlanPushLocalError) {
+  if (error instanceof PlanStateLocalError) {
     writeJson(stderr, {
       error: "local_input_unreadable",
       detail: error.message,
@@ -3383,8 +3175,8 @@ function writePlanRecoveryError(stderr, error, kind, apply) {
   }
   if (
     error instanceof PlanRecoveryError ||
-    error instanceof PlanPushProtocolError ||
-    error instanceof PlanPushNetworkError ||
+    error instanceof FirstDraftProtocolError ||
+    error instanceof FirstDraftNetworkError ||
     isFileSystemError(error)
   ) {
     let nextStep;
@@ -3397,8 +3189,8 @@ function writePlanRecoveryError(stderr, error, kind, apply) {
         "Run firstdraft plan migrate to inspect the current Head and review. If already current, fetch the saved converted_sha256 and current sources into scratch, then reconcile. If still on the old profile, inspect the new preview before applying.";
     } else if (
       apply &&
-      (error instanceof PlanPushNetworkError ||
-        error instanceof PlanPushProtocolError ||
+      (error instanceof FirstDraftNetworkError ||
+        error instanceof FirstDraftProtocolError ||
         (error instanceof PlanRecoveryError &&
           error.status &&
           (error.status === 200 ||
@@ -3451,7 +3243,7 @@ async function runPlanSetup(options) {
   ) {
     writeInvalidArguments(
       stderr,
-      "Invalid arguments. Run 'firstdraft plan setup --help' for usage.",
+      "Invalid arguments. Run 'firstdraft revision setup --help' for usage.",
     );
     return 2;
   }
@@ -3505,12 +3297,12 @@ async function runPlanSetup(options) {
       return 1;
     }
     if (
-      error instanceof PlanPushNetworkError ||
-      error instanceof PlanPushProtocolError
+      error instanceof FirstDraftNetworkError ||
+      error instanceof FirstDraftProtocolError
     ) {
       writeJson(stderr, {
         error:
-          error instanceof PlanPushProtocolError
+          error instanceof FirstDraftProtocolError
             ? "invalid_server_response"
             : "plan_setup_unavailable",
         detail: error.message,
@@ -3523,7 +3315,7 @@ async function runPlanSetup(options) {
 }
 
 /**
- * @param {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planPushFileSystem" | "createRequestSignal" | "planStatusSleep" | "planStatusNow" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} options
+ * @param {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planStateFileSystem" | "createRequestSignal" | "planStatusSleep" | "planStatusNow" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} options
  */
 async function runPlanStatus({
   argv,
@@ -3531,7 +3323,7 @@ async function runPlanStatus({
   stderr,
   cwd,
   fetchFunction,
-  planPushFileSystem,
+  planStateFileSystem,
   createRequestSignal,
   planStatusSleep,
   planStatusNow,
@@ -3549,6 +3341,7 @@ async function runPlanStatus({
         staging: { type: "boolean" },
         help: { type: "boolean", short: "h" },
         wait: { type: "boolean" },
+        revision: { type: "string" },
       },
       allowPositionals: false,
       strict: true,
@@ -3556,7 +3349,11 @@ async function runPlanStatus({
     }),
   );
 
-  if (!parsed || repeatedValueOption(parsed.tokens)) {
+  if (
+    !parsed ||
+    repeatedValueOption(parsed.tokens) ||
+    (parsed.values.revision !== undefined && !isUuidV7(parsed.values.revision))
+  ) {
     writeJson(stderr, {
       error: "invalid_arguments",
       detail: PLAN_STATUS_INVALID_ARGUMENTS_DETAIL,
@@ -3587,8 +3384,9 @@ async function runPlanStatus({
       readPlanStatus({
         cwd,
         wait: parsed.values.wait,
+        revision: parsed.values.revision,
         fetchFunction: authentication.fetchFunction,
-        fileSystem: planPushFileSystem,
+        fileSystem: planStateFileSystem,
         createRequestSignal,
         sleep: planStatusSleep,
         now: planStatusNow,
@@ -3603,7 +3401,7 @@ async function runPlanStatus({
       return 1;
     }
 
-    if (error instanceof PlanPushConfigurationError) {
+    if (error instanceof PlanStateConfigurationError) {
       writeJson(stderr, {
         error: "invalid_configuration",
         detail: error.message,
@@ -3611,7 +3409,12 @@ async function runPlanStatus({
       return 2;
     }
 
-    if (error instanceof PlanPushLocalError) {
+    if (
+      error instanceof PlanStateLocalError ||
+      error instanceof PlanRecoveryError ||
+      error instanceof ScreenError ||
+      error instanceof SyntaxError
+    ) {
       writeJson(stderr, {
         error: "local_input_unreadable",
         detail: PLAN_STATUS_LOCAL_INPUT_UNREADABLE_DETAIL,
@@ -3645,7 +3448,7 @@ async function runPlanStatus({
       return 1;
     }
 
-    if (error instanceof PlanPushNetworkError) {
+    if (error instanceof FirstDraftNetworkError) {
       writeJson(stderr, {
         error: "status_unavailable",
         detail: PLAN_STATUS_UNAVAILABLE_DETAIL,
@@ -3654,7 +3457,7 @@ async function runPlanStatus({
       return 1;
     }
 
-    if (error instanceof PlanPushProtocolError) {
+    if (error instanceof FirstDraftProtocolError) {
       writeJson(stderr, {
         error: "invalid_server_response",
         detail: PLAN_STATUS_INVALID_RESPONSE_DETAIL,
@@ -3705,7 +3508,7 @@ async function runPlanStatus({
 }
 
 /**
- * @param {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planPushFileSystem" | "createRequestSignal" | "compilationSleep" | "compilationNow" | "planCompileReadStatus" | "planCompileDownload" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} options
+ * @param {Pick<CommandOptions, "argv" | "stdout" | "stderr" | "cwd" | "fetchFunction" | "planStateFileSystem" | "createRequestSignal" | "compilationSleep" | "compilationNow" | "planCompileReadStatus" | "planCompileDownload" | "apiUrl" | "apiToken" | "stagingApiToken" | "staging" | "credentials" | "service">} options
  */
 async function runPlanCompile({
   argv,
@@ -3713,7 +3516,7 @@ async function runPlanCompile({
   stderr,
   cwd,
   fetchFunction,
-  planPushFileSystem,
+  planStateFileSystem,
   createRequestSignal,
   compilationSleep,
   compilationNow,
@@ -3795,7 +3598,7 @@ async function runPlanCompile({
         analysis: parsed.values.analysis,
         apiUrl: authentication.apiUrl,
         fetchFunction: authentication.fetchFunction,
-        fileSystem: planPushFileSystem,
+        fileSystem: planStateFileSystem,
         createRequestSignal,
         compilationSleep,
         compilationNow,
@@ -3827,7 +3630,7 @@ function writePlanCompileError(writer, error) {
     return 1;
   }
 
-  if (error instanceof PlanPushConfigurationError) {
+  if (error instanceof PlanStateConfigurationError) {
     writeJson(writer, {
       error: "invalid_configuration",
       detail: error.message,
@@ -3835,11 +3638,12 @@ function writePlanCompileError(writer, error) {
     return 2;
   }
 
-  if (error instanceof PlanPushLocalError) {
+  if (error instanceof PlanStateLocalError) {
     writeJson(writer, {
       error: "local_input_unreadable",
       detail:
-        error instanceof PlanStateBusyError
+        error instanceof PlanStateBusyError ||
+        error instanceof CompilationRequestJournalError
           ? error.message
           : PLAN_COMPILE_LOCAL_INPUT_UNREADABLE_DETAIL,
     });
@@ -4194,7 +3998,7 @@ function runPlanInit({
       fileSystem,
     });
   } catch (error) {
-    if (!isFileSystemError(error) && !(error instanceof PlanPushLocalError))
+    if (!isFileSystemError(error) && !(error instanceof PlanStateLocalError))
       throw error;
 
     writeJson(stderr, {
@@ -4968,7 +4772,7 @@ function recordedCompilation(stateDirectory) {
 }
 
 /**
- * Reads the Project that a successful push pinned and authenticates its
+ * Reads the Project that a publication pinned and authenticates its
  * origin, before a command prints what it will send there. Returns null when
  * no token is available for that origin. With `fromApplication`, a directory
  * with no Project state may name the Project in its .firstdraft/gaps.json, at
@@ -5012,7 +4816,7 @@ function authenticatePinnedProject(
         fromApplication: false,
       };
   if (staging && project.apiUrl !== STAGING_API_URL) {
-    throw new PlanPushConfigurationError(
+    throw new PlanStateConfigurationError(
       "The requested API environment does not match the Project origin. No request was made.",
     );
   }
@@ -5036,7 +4840,7 @@ function writePinnedProjectError(writer, error) {
   const status = writeAccountCommandError(writer, error);
   if (status !== null) return status;
 
-  if (error instanceof PlanPushLocalError) {
+  if (error instanceof PlanStateLocalError) {
     writeJson(writer, {
       error: "local_input_unreadable",
       detail: PINNED_LOCAL_INPUT_UNREADABLE_DETAIL,
@@ -5140,7 +4944,7 @@ function writeAccountCommandError(writer, error, options) {
     return 1;
   }
 
-  if (error instanceof PlanPushConfigurationError) {
+  if (error instanceof PlanStateConfigurationError) {
     writeJson(writer, {
       error: "invalid_configuration",
       detail: error.message,
@@ -5434,7 +5238,7 @@ function isRecord(value) {
 }
 
 /** @param {ServiceCommandOptions} options */
-async function runScreenCommand({
+async function runPublicationCommand({
   argv,
   stdout,
   stderr,
@@ -5448,31 +5252,49 @@ async function runScreenCommand({
   staging,
   service,
 }) {
-  const start = argv[0] === "project";
-  const fetch = !start && argv[1] === "fetch";
-  const subcommand = start ? "start" : fetch ? "fetch" : "publish";
-  const group = start ? "project" : "screens";
-  const command = `firstdraft ${group} ${subcommand}`;
-  const startHelp =
-    "Usage: firstdraft project start [--staging]\nCreate or reopen this directory's hosted Project before drafting its Plan.\n";
-  const publishHelp =
-    "Usage: firstdraft screens publish [--staging] [--after <revision> --head <sha256>]\nPublish the screen files declared in screens/board.json with the local Foundation Plan.\n";
-  const fetchHelp =
-    "Usage: firstdraft screens fetch --review <review-id> --output <new-directory> [--staging]\nFetch this review's exact Plan and source files with a reconstructed board.json.\n";
-  if (argv[1] !== subcommand)
+  const [group = "", subcommand = ""] = argv;
+  /** @type {Record<string,string>} */
+  const helpText =
+    group === "project"
+      ? {
+          start:
+            "Usage: firstdraft project start [--staging]\nCreate or reopen this directory's hosted Project before drafting its Plan.\n",
+          status:
+            "Usage: firstdraft project status [--staging]\nInspect the Project without changing this folder's publication base.\n",
+        }
+      : group === "plan"
+        ? {
+            check:
+              "Usage: firstdraft plan check [--staging]\nSend only the exact local Plan for private diagnostics. This does not publish or request approval.\n",
+          }
+        : {
+            publish:
+              "Usage: firstdraft revision publish [--screens] [--decisions] [--after <revision|none> --head <sha256|none>] [--staging]\nPublish the Plan. Add --screens to send the declared board files or --decisions to send .firstdraft/decisions.json. Omitted inputs carry forward where possible. Retry a pending publication without options.\n",
+            fetch:
+              "Usage: firstdraft revision fetch --revision <uuid> --output <new-directory> [--staging]\nRecover the exact published Plan, optional Decisions and source files in a new folder.\n",
+          };
+  if (!Object.hasOwn(helpText, subcommand))
     return runCommandGroup(
       { argv: argv.slice(1), stdout, stderr },
       group,
-      start ? startHelp : publishHelp + "\n" + fetchHelp,
+      Object.values(helpText).join("\n") +
+        (group === "revision"
+          ? "\n" + PLAN_STATUS_HELP + "\n" + PLAN_SETUP_HELP
+          : ""),
     );
-  const help = start ? startHelp : fetch ? fetchHelp : publishHelp;
+  const command = "firstdraft " + group + " " + subcommand;
+  const help = helpText[subcommand];
+  const fetch = subcommand === "fetch";
+  const publish = subcommand === "publish";
   const parsed = parseArguments(() =>
     parseArgs({
       args: argv.slice(2),
       options: {
         staging: { type: "boolean" },
         help: { type: "boolean", short: "h" },
-        review: { type: "string" },
+        revision: { type: "string" },
+        screens: { type: "boolean" },
+        decisions: { type: "boolean" },
         output: { type: "string" },
         after: { type: "string" },
         head: { type: "string" },
@@ -5485,17 +5307,17 @@ async function runScreenCommand({
   if (
     !parsed ||
     repeatedValueOption(parsed.tokens) ||
+    (!publish && (parsed.values.screens || parsed.values.decisions)) ||
     (!fetch &&
-      (parsed.values.review !== undefined ||
+      (parsed.values.revision !== undefined ||
         parsed.values.output !== undefined)) ||
     (fetch &&
       !parsed.values.help &&
-      (!isUuidV7(parsed.values.review) ||
+      (!isUuidV7(parsed.values.revision) ||
         !parsed.values.output ||
         parsed.values.output.includes("\0"))) ||
     ((parsed.values.after !== undefined || parsed.values.head !== undefined) &&
-      (start ||
-        fetch ||
+      (!publish ||
         (parsed.values.after !== "none" && !isUuidV7(parsed.values.after)) ||
         typeof parsed.values.head !== "string" ||
         (parsed.values.head !== "none" &&
@@ -5508,9 +5330,15 @@ async function runScreenCommand({
     return 2;
   }
   if (parsed.values.help) {
-    stdout.write(help);
+    stdout.write(help ?? "");
     return 0;
   }
+  const failure =
+    subcommand === "check"
+      ? "plan_check_failed"
+      : group === "project"
+        ? "project_failed"
+        : "revision_failed";
   try {
     const auth = authenticateApiCommand({
       fetchFunction: service.fetch(fetchFunction),
@@ -5531,16 +5359,20 @@ async function runScreenCommand({
     };
     /** @type {Promise<unknown>} */
     let request;
-    if (start) request = startProject(options);
+    if (subcommand === "start") request = startProject(options);
+    else if (subcommand === "status") request = projectStatus(options);
+    else if (subcommand === "check") request = checkPlan(options);
     else if (fetch)
-      request = fetchScreens({
+      request = fetchRevision({
         ...options,
-        review: /** @type {string} */ (parsed.values.review),
+        revision: /** @type {string} */ (parsed.values.revision),
         output: /** @type {string} */ (parsed.values.output),
       });
     else
-      request = publishScreens({
+      request = publishRevision({
         ...options,
+        screens: parsed.values.screens,
+        decisions: parsed.values.decisions,
         after: parsed.values.after,
         head: parsed.values.head,
       });
@@ -5565,7 +5397,7 @@ async function runScreenCommand({
       );
       return 1;
     }
-    if (error instanceof PlanPushConfigurationError) {
+    if (error instanceof PlanStateConfigurationError) {
       writeJson(stderr, {
         error: "invalid_configuration",
         detail: error.message,
@@ -5574,26 +5406,34 @@ async function runScreenCommand({
     }
     if (error instanceof SyntaxError) {
       writeJson(stderr, {
-        error: "screen_review_failed",
-        detail: "A local review or Plan file contains invalid JSON.",
+        error: failure,
+        detail: "A local publication file contains invalid JSON.",
       });
       return 1;
     }
     if (
       error instanceof ScreenError ||
       error instanceof PlanRecoveryError ||
-      error instanceof PlanPushLocalError ||
-      error instanceof PlanPushNetworkError ||
-      error instanceof PlanPushProtocolError ||
+      error instanceof PlanStateLocalError ||
+      error instanceof FirstDraftNetworkError ||
+      error instanceof FirstDraftProtocolError ||
       isFileSystemError(error)
     ) {
       writeJson(stderr, {
-        error: "screen_review_failed",
+        error: failure,
         detail: isFileSystemError(error)
-          ? "Could not read or save the local screen files. Check the planning directory and retry."
+          ? "Could not read or save the local planning files. Check the planning directory and retry."
           : error.message,
         ...(error instanceof ScreenError && error.status
-          ? { status: error.status, response: error.response }
+          ? {
+              status: error.status,
+              response:
+                error.status === 422 &&
+                isRecord(error.response) &&
+                Array.isArray(error.response.diagnostics)
+                  ? safeRejectedResponse("diagnostics", error.response)
+                  : error.response,
+            }
           : {}),
       });
       return 1;

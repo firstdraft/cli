@@ -20,26 +20,26 @@ import {
   isFileSystemError,
   isPortableComponent,
   sourceOutputTarget,
+  writePrivateJson,
 } from "../file-system.js";
-import { readPlanState } from "../plan-state.js";
+import { readPlanState, resolveApiUrl } from "../plan-state.js";
 import {
   digest,
   isScreenFilePath,
   ScreenError,
   validateBoard,
 } from "../screen-sources.js";
-import { resolveApiUrl } from "./plan-push.js";
 
 const incompatibleNames =
   "This filesystem cannot store all reviewed filenames exactly. Use a filesystem that supports their spellings, or rename the conflicting files in the original planning folder and publish a new review.";
 const MiB = 1024 * 1024;
 const privateFile = { flag: "wx", mode: 0o600 };
 
-/** @param {{cwd:string, apiUrl?:string, review:string, output:string, fetchFunction:typeof fetch, throwIfStopped?:()=>void}} options */
-export async function fetchScreens({
+/** @param {{cwd:string, apiUrl?:string, revision:string, output:string, fetchFunction:typeof fetch, throwIfStopped?:()=>void}} options */
+export async function fetchRevision({
   cwd,
   apiUrl,
-  review,
+  revision,
   output,
   fetchFunction,
   throwIfStopped,
@@ -47,7 +47,7 @@ export async function fetchScreens({
   const state = readPlanState({ cwd });
   if (!state.api_url)
     throw new ScreenError(
-      "Run screens fetch in the original planning folder with its saved Project origin.",
+      "Run revision fetch in the original planning folder with its saved Project origin.",
     );
   const origin = resolveApiUrl(apiUrl, state.api_url);
   const { target, parentIdentity } = sourceOutputTarget(
@@ -59,9 +59,9 @@ export async function fetchScreens({
   );
   const response = await sendRequest(
     fetchFunction,
-    serviceEndpoint(SERVICE_ROUTES.fetchScreenSource, origin, {
+    serviceEndpoint(SERVICE_ROUTES.fetchRevisionSource, origin, {
       project_id: state.project_id,
-      revision_id: review,
+      revision_id: revision,
     }),
     {
       headers: { Accept: "application/json, application/problem+json" },
@@ -77,7 +77,7 @@ export async function fetchScreens({
   );
   if (!response.ok) {
     throw new ScreenError(
-      "First Draft could not return this review's source. Check the review ID and that the service supports screens fetch (API 0.12.0).",
+      "First Draft could not return this review's source. Check the review ID and that the service supports revision fetch (API 0.12.0).",
       response.status,
       isProblemBody(response, body) ? problemProjection(body) : undefined,
     );
@@ -87,18 +87,35 @@ export async function fetchScreens({
     response.status !== 200 ||
     responseMediaType(response) !== "application/json" ||
     body?.project?.id !== state.project_id ||
-    body?.review?.id !== review ||
+    body?.revision?.id !== revision ||
     typeof plan !== "string" ||
     Buffer.byteLength(plan) > MiB ||
     Buffer.from(plan).toString() !== plan ||
-    body?.review?.plan_sha256 !== digest(plan) ||
-    body.manifest?.plan_sha256 !== body.review.plan_sha256 ||
-    body.manifest?.version !== 4
+    body?.revision?.plan_sha256 !== digest(plan) ||
+    typeof body.revision.has_screens !== "boolean" ||
+    (body.revision.has_screens
+      ? body.manifest?.plan_sha256 !== body.revision.plan_sha256 ||
+        body.manifest?.version !== 4
+      : body.manifest !== null) ||
+    !(
+      body.decisions === null ||
+      (typeof body.decisions === "object" &&
+        !Array.isArray(body.decisions) &&
+        Buffer.byteLength(JSON.stringify(body.decisions)) <= 128 * 1024)
+    )
   )
     throw new ScreenError(
       "Unexpected review identity, Plan digest or source format in the response.",
     );
-  const { board, files } = reviewedBoard(body.manifest);
+  const { board, files } =
+    body.manifest === null
+      ? { board: null, files: new Map() }
+      : reviewedBoard(body.manifest);
+  const receipt = {
+    id: revision,
+    plan_sha256: digest(plan),
+    has_screens: body.revision.has_screens,
+  };
   const current = sourceOutputTarget(
     cwd,
     output,
@@ -114,14 +131,19 @@ export async function fetchScreens({
     throw new ScreenError(
       "The review output parent changed during the request.",
     );
-  writeSnapshot(target, plan, board, files);
+  writeSnapshot(target, plan, board, files, {
+    origin,
+    projectId: state.project_id,
+    receipt,
+    decisions: body.decisions,
+  });
   return {
     project: { id: state.project_id },
-    review: { id: review, plan_sha256: body.review.plan_sha256 },
+    revision: receipt,
     output: {
       path: target,
       source_file_count: files.size,
-      board_reconstructed: true,
+      board_reconstructed: board !== null,
     },
   };
 }
@@ -206,22 +228,47 @@ function reviewedBoard(manifest) {
   return { board, files };
 }
 
-/** @param {string} target @param {string} plan @param {import("../screen-sources.js").Board} board @param {Map<string,Buffer>} files */
-function writeSnapshot(target, plan, board, files) {
+/** @param {string} target @param {string} plan @param {import("../screen-sources.js").Board|null} board @param {Map<string,Buffer>} files
+ * @param {{origin:string,projectId:string,receipt:{id:string,plan_sha256:string,has_screens:boolean},decisions:Record<string,unknown>|null}} inputs */
+function writeSnapshot(
+  target,
+  plan,
+  board,
+  files,
+  { origin, projectId, receipt, decisions },
+) {
   const parent = path.dirname(target);
   const staging = mkdtempSync(path.join(parent, ".firstdraft-fetch-"));
   try {
     const state = path.join(staging, ".firstdraft");
     mkdirSync(state, { mode: 0o700 });
     writeFileSync(path.join(state, "foundation-plan.json"), plan, privateFile);
-    const screens = path.join(staging, "screens");
-    mkdirSync(screens, { mode: 0o700 });
-    writeFileSync(
-      path.join(screens, "board.json"),
-      JSON.stringify(board, null, 2) + "\n",
-      privateFile,
+    writeFileSync(path.join(state, ".gitignore"), "*\n", privateFile);
+    writePrivateJson(path.join(state, "state.json"), {
+      format: "firstdraft.cli-state/1",
+      project_id: projectId,
+      api_url: origin,
+      foundation_plan_etag: '"sha256:' + receipt.plan_sha256 + '"',
+    });
+    const reports = decisions && JSON.stringify(decisions);
+    if (reports)
+      writeFileSync(path.join(state, "decisions.json"), reports, privateFile);
+    const hashes = Object.fromEntries(
+      [...files].map(([name, bytes]) => [name, digest(bytes)]),
     );
-    writeScreenFiles(screens, files);
+    if (board) {
+      const screens = path.join(staging, "screens");
+      mkdirSync(screens, { mode: 0o700 });
+      const source = JSON.stringify(board, null, 2) + "\n";
+      writeFileSync(path.join(screens, "board.json"), source, privateFile);
+      hashes["board.json"] = digest(source);
+      writeScreenFiles(screens, files);
+    }
+    writePrivateJson(path.join(state, "screen-review.json"), {
+      ...receipt,
+      files: hashes,
+      ...(reports ? { decisions_sha256: digest(reports) } : {}),
+    });
     // Windows refuses renames onto an existing directory. POSIX would replace
     // an empty directory, so exclusively reserve its name before the rename.
     if (process.platform === "win32") renameSync(staging, target);

@@ -17,15 +17,16 @@ Usage:
 Commands:
   account      Show whether this account sends reports
   compilation  Inspect, download, and cancel Compilations
+  compile      Compile the approved Revision and Analysis
   generate     Generate local values
   login        Log in to First Draft and save a token
   logout       Revoke and remove the saved token
   maintain     List, inspect, and act on a deployed application's items
   note         Send a note about a problem with First Draft
   plan         Work with Foundation Plans
-  project      Start or reopen a hosted Project
+  project      Start or inspect a hosted Project
   report       Send a progress or failure report to First Draft
-  screens      Publish a board or fetch a published review’s sources
+  revision     Publish, inspect, fetch, or read setup for a Revision
   start        Check versions, login, and reports before other work
 
 Options:
@@ -175,7 +176,7 @@ test("the executable preserves its status when an output pipe closes", async () 
 });
 
 test("hosted review groups distinguish group usage from invalid leaf options", async () => {
-  for (const group of ["project", "screens"]) {
+  for (const group of ["project", "revision"]) {
     assert.equal((await invoke([group])).status, 0);
     assert.equal(
       (await invoke([group, "unknown"])).stderr,
@@ -184,7 +185,7 @@ test("hosted review groups distinguish group usage from invalid leaf options", a
     assert.equal((await invoke([group, "--help", "--unknown"])).status, 2);
   }
   const duplicate = await invoke([
-    "screens",
+    "revision",
     "publish",
     "--after",
     "none",

@@ -19,15 +19,15 @@ const SAVED_STAGING_TOKEN = "fd_canary-saved-staging-token";
 const SAVED_CUSTOM_TOKEN = "fd_canary-saved-custom-token";
 const REMOTE_COMMANDS = [
   ["project", "start"],
-  ["screens", "publish"],
-  ["screens", "fetch", "--review", PROJECT_ID, "--output", "review-copy"],
+  ["revision", "publish"],
+  ["revision", "fetch", "--revision", PROJECT_ID, "--output", "review-copy"],
   ["plan", "fetch", "--output", "plan-copy.json"],
   ["plan", "migrate"],
-  ["plan", "push"],
-  ["plan", "status"],
-  ["plan", "setup"],
+  ["project", "status"],
+  ["plan", "check"],
+  ["revision", "status"],
+  ["revision", "setup"],
   [
-    "plan",
     "compile",
     "--revision",
     "01900000-0000-7000-8000-000000008003",
@@ -129,7 +129,7 @@ test("production and staging credentials follow the pinned origin on every remot
 test("hosted commands distinguish a validated login refusal from an intermediary 401", async (context) => {
   for (const command of [
     ["project", "start"],
-    ["screens", "publish"],
+    ["revision", "publish"],
   ]) {
     const cwd = projectDirectory(context, PRODUCTION, command);
     const denied = await invoke(command, {
@@ -145,7 +145,7 @@ test("hosted commands distinguish a validated login refusal from an intermediary
     });
     assert.equal(
       errorEnvelope(unverified.stderr).error,
-      "screen_review_failed",
+      command[0] === "project" ? "project_failed" : "revision_failed",
     );
   }
 });
@@ -178,7 +178,7 @@ test("staging accepts a root or remote-command flag and a matching URL override"
 });
 
 test("the first remote request defaults to production or explicitly selects staging", async (context) => {
-  const command = remoteCommand("plan", "push");
+  const command = remoteCommand("revision", "publish");
   for (const staging of [false, true]) {
     const cwd = projectDirectory(context);
     let requests = 0;
@@ -246,7 +246,7 @@ test("staging rejects a conflicting URL or pinned origin before any request", as
 
 test("status, retained Compilation, and maintain commands ignore an initial URL override when selecting staging credentials", async (context) => {
   for (const argv of [
-    remoteCommand("plan", "status"),
+    remoteCommand("revision", "status"),
     ...REMOTE_COMMANDS.filter(
       ([group]) => group === "compilation" || group === "maintain",
     ),
@@ -273,7 +273,7 @@ test("status, retained Compilation, and maintain commands ignore an initial URL 
 test("a custom initial origin retains explicit support and uses its own supplied token", async (context) => {
   const origin = "http://127.0.0.1:4300";
   let requests = 0;
-  const result = await invoke(["plan", "push"], {
+  const result = await invoke(["revision", "publish"], {
     cwd: projectDirectory(context),
     apiUrl: origin,
     fetchFunction: async (input, init) => {
@@ -388,7 +388,7 @@ test("an unreadable saved login file is treated as no saved login", async (conte
     path.join(configHome, "firstdraft", "credentials.json"),
     `{"canary": "${SAVED_PRODUCTION_TOKEN}"`,
   );
-  const result = await invoke(["plan", "push"], {
+  const result = await invoke(["revision", "publish"], {
     cwd: projectDirectory(context, PRODUCTION),
     apiToken: "",
     stagingApiToken: "",
@@ -439,7 +439,7 @@ function projectDirectory(context, origin, command = []) {
       project_id: PROJECT_ID,
       ...(origin
         ? {
-            ...(["project", "screens"].includes(command[0] ?? "")
+            ...(["project", "revision"].includes(command[0] ?? "")
               ? { reserved: true }
               : {}),
             api_url: origin,
@@ -447,10 +447,6 @@ function projectDirectory(context, origin, command = []) {
           }
         : {}),
     })}\n`,
-  );
-  writeFileSync(
-    path.join(cwd, ".firstdraft", "screen-pending.json"),
-    JSON.stringify({ id: PROJECT_ID, body: "{}", files: {} }),
   );
   return cwd;
 }

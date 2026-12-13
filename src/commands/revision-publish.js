@@ -3,7 +3,6 @@ import { isUtf8 } from "node:buffer";
 import {
   mkdirSync,
   existsSync,
-  readFileSync,
   writeFileSync,
   renameSync,
   unlinkSync,
@@ -26,12 +25,14 @@ import {
 import { generateUuidV7 } from "../uuid-v7.js";
 import {
   withPlanStateLock,
+  resolveApiUrl,
+  normalizeApiUrl,
   PlanStateLocalError,
   readPlanState,
   isUuidV7,
   readLocalFile,
 } from "../plan-state.js";
-import { resolveApiUrl } from "./plan-push.js";
+
 import {
   digest,
   readReviewFile,
@@ -39,7 +40,11 @@ import {
   loadSources,
   ScreenError,
 } from "../screen-sources.js";
-import { acknowledgePlanBase } from "../plan-migration-state.js";
+import {
+  acknowledgePlanBase,
+  etagDigest,
+  readSourceBases,
+} from "../plan-migration-state.js";
 import { publicationTheme } from "../review-theme.js";
 export { ScreenError };
 const privateWrite = { flag: "wx", mode: 0o600, flush: true };
@@ -76,10 +81,15 @@ export async function startProject({
     throw new ScreenError(
       "This planning directory already has a Plan. Resume its existing workflow.",
     );
+  return reserve(state.project_id, origin, fetchFunction);
+}
+
+/** @param {string} project_id @param {string} origin @param {typeof fetch} fetchFunction */
+async function reserve(project_id, origin, fetchFunction) {
   const response = await sendRequest(
     fetchFunction,
     serviceEndpoint(SERVICE_ROUTES.startProject, origin, {
-      project_id: state.project_id,
+      project_id: project_id,
     }),
     {
       headers: { Accept: "application/json" },
@@ -94,14 +104,14 @@ export async function startProject({
       response.status,
       problem(response, body),
     );
-  const url = new URL("/projects/" + state.project_id, origin).href;
+  const url = new URL("/projects/" + project_id, origin).href;
   if (
     responseMediaType(response) !== "application/json" ||
-    body?.project?.id !== state.project_id ||
-    ![url, "/projects/" + state.project_id].includes(body.project.url)
+    body?.project?.id !== project_id ||
+    ![url, "/projects/" + project_id].includes(body.project.url)
   )
     throw new ScreenError("Unexpected Project identity in the response.");
-  return { project: { id: state.project_id, url } };
+  return { project: { id: project_id, url } };
 }
 
 /** @param {string} cwd @param {string} [revision] */
@@ -112,16 +122,30 @@ function readReview(cwd, revision) {
   return readReviewFile(file);
 }
 
-/** @typedef {Options & {throwIfStopped?:()=>void, after?:string, head?:string}} PublishOptions */
+/** @param {string} directory */
+function decisionDocument(directory) {
+  const bytes = readLocalFile(
+    path.join(directory, "decisions.json"),
+    128 * 1024,
+  );
+  if (!isUtf8(bytes))
+    throw new ScreenError("Decisions must contain valid UTF-8.");
+  const document = JSON.parse(bytes.toString());
+  if (!document || typeof document !== "object" || Array.isArray(document))
+    throw new ScreenError("Decisions must be a JSON object.");
+  return { document, sha: digest(bytes) };
+}
+
+/** @typedef {Options & {throwIfStopped?:()=>void, after?:string, head?:string,screens?:boolean,decisions?:boolean}} PublishOptions */
 /** @param {PublishOptions} options */
-export async function publishScreens(options) {
+export async function publishRevision(options) {
   return withPlanStateLock(path.join(options.cwd, ".firstdraft"), () =>
-    publishCurrentScreens(options),
+    publishCurrentRevision(options),
   );
 }
 
 /** @param {PublishOptions} options */
-async function publishCurrentScreens({
+async function publishCurrentRevision({
   cwd,
   apiUrl,
   fetchFunction,
@@ -129,96 +153,149 @@ async function publishCurrentScreens({
   throwIfStopped,
   after,
   head,
+  screens = false,
+  decisions = false,
 }) {
   const dir = path.join(cwd, ".firstdraft");
-  const state = readPlanState({ cwd });
-  if (!state.reserved && !(state.api_url && state.foundation_plan_etag))
-    throw new ScreenError(
-      "Start a hosted Project or push this Plan once before publishing screens.",
-    );
-  const origin = resolveApiUrl(apiUrl, state.api_url);
-  if (hasTokenFor && !hasTokenFor(origin))
-    throw new ApiAuthenticationRequiredError();
+  let state = readPlanState({ cwd });
   const pendingFile = path.join(dir, "screen-pending.json");
   const replay = existsSync(pendingFile);
+  const saved = replay
+    ? JSON.parse(readLocalFile(pendingFile, 52 * 1024 * 1024).toString())
+    : null;
+  const origin = resolveApiUrl(
+    apiUrl,
+    state.api_url ??
+      (saved?.api_url === undefined
+        ? undefined
+        : normalizeApiUrl(saved.api_url)),
+  );
+  if (hasTokenFor && !hasTokenFor(origin))
+    throw new ApiAuthenticationRequiredError();
   const planFile = path.join(dir, "foundation-plan.json");
   if (!replay) {
-    const localReview =
-      readReview(cwd) ?? readReviewFile(path.join(dir, "sketch-review.json"));
-    const previous = after === "none" ? null : (after ?? localReview?.id);
     const planBytes = readLocalFile(planFile, 1024 * 1024);
     if (!isUtf8(planBytes))
       throw new ScreenError("The Foundation Plan must contain valid UTF-8.");
-    const { source: plan_source } = await publicationTheme(
-      planBytes.toString("utf8"),
-      origin,
-      state.project_id,
-      fetchFunction,
-      throwIfStopped,
-    );
+    const reports = decisions ? decisionDocument(dir) : null;
+    if (screens && !state.api_url) {
+      state = { ...state, api_url: origin, reserved: true };
+      save(path.join(dir, "state.json"), state);
+      await reserve(state.project_id, origin, fetchFunction);
+      throwIfStopped?.();
+    }
+    const localReview =
+      readReview(cwd) ?? readReviewFile(path.join(dir, "sketch-review.json"));
+    const base = state.api_url
+      ? readSourceBases(dir, origin, state.project_id)
+      : null;
+    const previous =
+      after === "none" ? null : (after ?? base?.review_id ?? null);
+    const expected =
+      head === "none" ? null : (head ?? etagDigest(base?.plan_etag));
+    const original = planBytes.toString("utf8");
+    const { source: plan_source } =
+      screens || state.api_url
+        ? await publicationTheme(
+            original,
+            origin,
+            state.project_id,
+            fetchFunction,
+            throwIfStopped,
+          )
+        : { source: original };
     if (Buffer.byteLength(plan_source) > 1024 * 1024)
       throw new ScreenError(
         "The working Foundation Plan exceeds 1 MiB after applying its theme.",
       );
-    const sources = loadSources(cwd, true);
-    const manifest = sourceManifest(sources, plan_source);
+    const sources = screens ? loadSources(cwd, true) : null;
+    const manifest = sources ? sourceManifest(sources, plan_source) : null;
     throwIfStopped?.();
     const body = JSON.stringify({
-      previous_revision_id: previous ?? null,
-      expected_plan_sha256:
-        head === "none"
-          ? null
-          : (head ?? state.foundation_plan_etag?.slice(8, -1) ?? null),
+      previous_revision_id: previous,
+      expected_plan_sha256: expected,
       plan_source,
       manifest,
+      ...(reports ? { decisions: reports.document } : {}),
     });
     if (Buffer.byteLength(body) > 24 * 1024 * 1024)
       throw new ScreenError("The review bundle exceeds 24 MiB.");
-    if (!readLocalFile(planFile, 1024 * 1024).equals(planBytes))
+    if (
+      !readLocalFile(planFile, 1024 * 1024).equals(planBytes) ||
+      (reports && reports.sha !== decisionDocument(dir).sha)
+    )
       throw new ScreenError(
-        "The working Plan changed during publication. Publish the current draft again.",
+        "The working Plan or Decisions changed during publication. Publish the current draft again.",
       );
     save(
       pendingFile,
       {
         id: generateUuidV7(),
+        api_url: origin,
+        project_id: state.project_id,
+        ...(reports ? { decisions_sha256: reports.sha } : {}),
         local_etag: state.foundation_plan_etag,
         local_review_id: localReview?.id ?? null,
         ...(plan_source !== planBytes.toString("utf8")
           ? { plan_before_sha256: digest(planBytes) }
           : {}),
         body,
-        files: Object.fromEntries(
-          [...sources.files].map(([name, bytes]) => [name, digest(bytes)]),
-        ),
+        files: sources
+          ? Object.fromEntries(
+              [...sources.files].map(([name, bytes]) => [name, digest(bytes)]),
+            )
+          : localReview && localReview.id === previous
+            ? localReview.files
+            : {},
       },
       true,
     );
   }
-  const pending = JSON.parse(
-    readLocalFile(pendingFile, 52 * 1024 * 1024).toString(),
-  );
-  if (!isUuidV7(pending.id))
+  const pending =
+    saved ??
+    JSON.parse(readLocalFile(pendingFile, 52 * 1024 * 1024).toString());
+  if (
+    !isUuidV7(pending?.id) ||
+    (pending.api_url !== undefined &&
+      (pending.api_url !== origin ||
+        pending.project_id !== state.project_id)) ||
+    (!pending.api_url && !state.api_url)
+  )
     throw new ScreenError("The pending review ID is invalid.");
   const request = JSON.parse(pending.body);
   if (
-    after &&
-    (request.previous_revision_id !== (after === "none" ? null : after) ||
-      request.expected_plan_sha256 !== (head === "none" ? null : head))
+    typeof request?.plan_source !== "string" ||
+    typeof pending.body !== "string" ||
+    Buffer.byteLength(pending.body) > 24 * 1024 * 1024 ||
+    Buffer.byteLength(request.plan_source) > 1024 * 1024 ||
+    !pending.files ||
+    (request.manifest !== null &&
+      request.manifest?.plan_sha256 !== digest(request.plan_source))
   )
     throw new ScreenError(
-      "The pending publication has different preconditions. Run screens publish without options to replay it.",
+      "The pending publication is incomplete. Restore this Project's original journal.",
+    );
+  if (
+    (screens && !request.manifest) ||
+    (decisions && !request.decisions) ||
+    (after &&
+      (request.previous_revision_id !== (after === "none" ? null : after) ||
+        request.expected_plan_sha256 !== (head === "none" ? null : head)))
+  )
+    throw new ScreenError(
+      "The pending publication has different inputs or preconditions. Run revision publish without options to replay it.",
     );
   const response = await sendRequest(
     fetchFunction,
-    serviceEndpoint(SERVICE_ROUTES.publishScreens, origin, {
+    serviceEndpoint(SERVICE_ROUTES.publishRevision, origin, {
       project_id: state.project_id,
       revision_id: pending.id,
     }),
     {
       headers: {
         Accept: "application/json",
-        "Content-Type": "application/vnd.firstdraft.screen-review+json",
+        "Content-Type": "application/vnd.firstdraft.revision+json",
+        ...(state.reserved ? { "FirstDraft-Require-Project": "true" } : {}),
       },
       body: pending.body,
       redirect: "error",
@@ -244,31 +321,43 @@ async function publishCurrentScreens({
             response.status === 409) ||
           (rejection.code === "compilation_active" &&
             response.status === 409) ||
-          (rejection.code === "invalid_screen_review" &&
-            response.status === 422) ||
           (rejection.code === "screen_quota_reached" &&
             response.status === 413))) ||
         ("diagnostics" in rejection && response.status === 422));
     if (refusedThisRequest && (!replay || resolvedRevision))
       unlinkSync(pendingFile);
     throw new ScreenError(
-      "First Draft declined the screen review. Inspect the current review and repair the draft.",
+      refusedThisRequest && (!replay || resolvedRevision)
+        ? "First Draft declined the Revision. Inspect the current publication and repair the draft."
+        : "First Draft declined or did not confirm this attempt. Keep the pending request and retry revision publish in this folder.",
       response.status,
       rejection,
     );
   }
-  const sha = request.manifest.plan_sha256;
+  const sha = digest(request.plan_source);
+  const url = new URL("/projects/" + state.project_id, origin).href;
   const etag = response.headers.get("etag");
   if (
     responseMediaType(response) !== "application/json" ||
     etag !== '"sha256:' + sha + '"' ||
     body?.project?.id !== state.project_id ||
-    body?.review?.id !== pending.id ||
-    body?.review?.plan_sha256 !== sha ||
+    ![url, "/projects/" + state.project_id].includes(body.project.url) ||
+    body?.revision?.id !== pending.id ||
+    body.revision.plan_sha256 !== sha ||
+    typeof body.revision.has_screens !== "boolean" ||
+    (request.manifest && !body.revision.has_screens) ||
     body?.foundation_plan?.source_sha256 !== sha
   )
     throw new ScreenError(
       "Unexpected review identity. Retry the same publication.",
+    );
+  const latest = readPlanState({ cwd });
+  if (
+    latest.project_id !== state.project_id ||
+    (latest.api_url && latest.api_url !== origin)
+  )
+    throw new ScreenError(
+      "This folder now identifies a different Project. Restore the original folder before retrying.",
     );
   const previous = readReview(cwd);
   const latestReview =
@@ -294,8 +383,7 @@ async function publishCurrentScreens({
       if (existsSync(temp)) unlinkSync(temp);
     }
   }
-  const latest = readPlanState({ cwd });
-  const knownHead = latest.foundation_plan_etag?.slice(8, -1) ?? null;
+  const knownHead = etagDigest(latest.foundation_plan_etag);
   if (
     !newerReview &&
     (knownHead === request.expected_plan_sha256 ||
@@ -310,10 +398,22 @@ async function publishCurrentScreens({
     );
     save(path.join(dir, "state.json"), {
       ...latest,
+      api_url: origin,
       foundation_plan_etag: etag,
     });
   }
-  const receipt = { id: pending.id, plan_sha256: sha, files: pending.files };
+  const revision = {
+    id: pending.id,
+    plan_sha256: sha,
+    has_screens: body.revision.has_screens,
+  };
+  const receipt = {
+    ...revision,
+    files: revision.has_screens ? pending.files : {},
+    ...(pending.decisions_sha256
+      ? { decisions_sha256: pending.decisions_sha256 }
+      : {}),
+  };
   const archive = path.join(dir, "screen-reviews");
   mkdirSync(archive, { recursive: true, mode: 0o700 });
   if (previous) {
@@ -326,28 +426,40 @@ async function publishCurrentScreens({
   let nextStep;
   if (newerReview)
     nextStep =
-      "This folder already records a newer Screen publication. The replayed review is available in the archive.";
+      "This folder already records a newer Revision. The replayed review is available in the archive.";
   else if (localPlanChanged)
     nextStep =
-      "The working Plan changed after publication began. Reconcile published_web_theme with application.appearance.web_theme in the current draft, then run firstdraft screens publish again.";
+      "The working Plan changed after publication began. Reconcile published_web_theme with application.appearance.web_theme in the current draft, then run firstdraft revision publish again with the intended upload options.";
   else {
     try {
-      reviewedSources(cwd, pending.id);
+      if (request.manifest) reviewedSources(cwd, pending.id);
+      else if (revision.has_screens && !receipt.files?.["board.json"])
+        nextStep =
+          "Fetch this Revision into a new folder to recover the retained Screens before Compile.";
+      if (
+        digest(readLocalFile(planFile, 1024 * 1024)) !== sha ||
+        (pending.decisions_sha256 &&
+          digest(
+            readLocalFile(path.join(dir, "decisions.json"), 128 * 1024),
+          ) !== pending.decisions_sha256)
+      )
+        nextStep =
+          "The working files changed during publication. Reconcile them before publishing another Revision.";
     } catch (error) {
       if (!(
         error instanceof ScreenError || error instanceof PlanStateLocalError
       ))
         throw error;
       nextStep =
-        "The current planning files differ from this review. Run firstdraft screens publish again to publish the current draft.";
+        "The current planning files differ from this review. Run firstdraft revision publish again with the intended upload options to publish the current draft.";
     }
   }
   return {
     project: {
       id: state.project_id,
-      url: new URL("/projects/" + state.project_id, origin).href,
+      url,
     },
-    review: { id: pending.id, plan_sha256: sha },
+    revision,
     ...(nextStep ? { next_step: nextStep } : {}),
     ...(localPlanChanged
       ? {
@@ -386,7 +498,10 @@ function loadReviewedSources(cwd, revision, retained) {
   const sources = loadSources(cwd);
   if (
     digest(
-      readFileSync(path.join(cwd, ".firstdraft", "foundation-plan.json")),
+      readLocalFile(
+        path.join(cwd, ".firstdraft", "foundation-plan.json"),
+        1024 * 1024,
+      ),
     ) !== receipt.plan_sha256 ||
     sources.files.size !== Object.keys(receipt.files).length ||
     [...sources.files].some(
@@ -410,12 +525,6 @@ function problem(response, body) {
     Array.isArray(body.diagnostics) &&
     body.diagnostics.every(isDiagnostic)
   )
-    return {
-      diagnostics: body.diagnostics.map(({ code, message, severity }) => ({
-        code,
-        message,
-        severity,
-      })),
-    };
+    return { diagnostics: body.diagnostics };
   return undefined;
 }

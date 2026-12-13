@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
-import { reviewedSources, ScreenError } from "./screens.js";
+import { isFileSystemError, writePrivateJson } from "../file-system.js";
+import { generateUuidV7 } from "../uuid-v7.js";
+import { reviewedSources, ScreenError } from "./revision-publish.js";
 import { etagDigest } from "../plan-migration-state.js";
 
 import {
@@ -28,7 +30,12 @@ import {
   sendRequest,
   serviceEndpoint,
 } from "../api-response.js";
-import { isUuidV7, readLocalFile, readPlanState } from "../plan-state.js";
+import {
+  isUuidV7,
+  readLocalFile,
+  readPlanState,
+  PlanStateLocalError,
+} from "../plan-state.js";
 
 const MAX_PLAN_BYTES = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -74,6 +81,7 @@ const DEFAULT_FILE_SYSTEM = { lstatSync, readFileSync };
 
 export class CompilationNotPushedError extends Error {}
 export class CompilationLocalStateError extends Error {}
+export class CompilationRequestJournalError extends PlanStateLocalError {}
 export class CompilationLocalPlanChangedError extends Error {}
 
 export class CompilationRequestOutcomeUnknownError extends Error {
@@ -551,6 +559,7 @@ export async function compileAndDownload({
     onProgress({ phase: "compilation", status: "waiting" });
     const initial = await startCompilation({
       ...context,
+      cwd,
       expected,
       fetchFunction,
       createRequestSignal,
@@ -659,7 +668,7 @@ function readStartContext({ cwd, expectedEtag, expected, fileSystem }) {
   const state = readPlanState({ cwd, fileSystem });
   if (state.api_url === undefined || state.foundation_plan_etag === undefined) {
     throw new CompilationNotPushedError(
-      "The local Foundation Plan has not been pushed.",
+      "The local Foundation Plan has not been published.",
     );
   }
   if (
@@ -712,7 +721,7 @@ function readContext({ cwd, compilationId, fileSystem }) {
   const state = readPlanState({ cwd, fileSystem });
   if (state.api_url === undefined || state.foundation_plan_etag === undefined) {
     throw new CompilationNotPushedError(
-      "The local Foundation Plan has not been pushed.",
+      "The local Foundation Plan has not been published.",
     );
   }
 
@@ -723,8 +732,45 @@ function readContext({ cwd, compilationId, fileSystem }) {
   };
 }
 
+// A lost start response may represent a completed, billable Compilation.
+// Keep its key independently of other pairs so a later approval cannot erase it.
+/** @param {string} cwd @param {string[]} inputs */
+function startReceipt(cwd, inputs) {
+  const key = sha256(Buffer.from(JSON.stringify(inputs)));
+  const file = path.join(
+    cwd,
+    ".firstdraft",
+    "compile-request-" + key + ".json",
+  );
+  try {
+    if (!lstatSync(file, { throwIfNoEntry: false })) {
+      const id = generateUuidV7();
+      writePrivateJson(file, { id, key }, true);
+      return { file, id };
+    }
+    const receipt = JSON.parse(readLocalFile(file, 4096).toString());
+    if (receipt?.key === key && isUuidV7(receipt.id))
+      return { file, id: receipt.id };
+  } catch (error) {
+    if (
+      !isFileSystemError(error) &&
+      !(error instanceof SyntaxError) &&
+      !(error instanceof PlanStateLocalError)
+    )
+      throw error;
+    throw new CompilationRequestJournalError(
+      "Could not read or save the Compile request. Preserve the planning folder and restore access to the original request before retrying. No start was sent.",
+      { cause: error },
+    );
+  }
+  throw new CompilationRequestJournalError(
+    "The saved Compile request is invalid. Preserve the planning folder and recover the original request before retrying. No start was sent.",
+  );
+}
+
 /**
  * @param {object} options
+ * @param {string} options.cwd
  * @param {string} options.apiUrl
  * @param {string} options.projectId
  * @param {string} options.etag
@@ -733,6 +779,7 @@ function readContext({ cwd, compilationId, fileSystem }) {
  * @param {(timeoutMs: number) => AbortSignal} options.createRequestSignal
  */
 async function startCompilation({
+  cwd,
   apiUrl,
   projectId,
   etag,
@@ -743,6 +790,13 @@ async function startCompilation({
   const endpoint = serviceEndpoint(SERVICE_ROUTES.startCompilation, apiUrl, {
     project_id: projectId,
   });
+  const receipt = startReceipt(cwd, [
+    apiUrl,
+    projectId,
+    etag,
+    expected.revisionId,
+    expected.analysisRunId,
+  ]);
   let response;
   let body;
   try {
@@ -750,6 +804,7 @@ async function startCompilation({
       headers: {
         Accept: "application/json, application/problem+json",
         "If-Match": etag,
+        "FirstDraft-Request-Id": receipt.id,
         "FirstDraft-Revision": expected.revisionId,
         "FirstDraft-Analysis-Run": expected.analysisRunId,
       },
@@ -790,6 +845,13 @@ async function startCompilation({
     throw new CompilationRequestOutcomeUnknownError(response.status);
   }
 
+  try {
+    unlinkSync(receipt.file);
+  } catch (error) {
+    if (!isFileSystemError(error) || error.code !== "ENOENT") {
+      throw new CompilationRequestOutcomeUnknownError(response.status);
+    }
+  }
   return parsed;
 }
 

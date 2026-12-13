@@ -1032,7 +1032,7 @@ test("a report with no Compilation given or recorded sends nothing", async (cont
     assert.deepEqual(JSON.parse(result.stderr), {
       error: "compilation_not_recorded",
       detail:
-        "No Compilation is recorded for this Project, so nothing was sent. 'firstdraft plan compile' and 'firstdraft compilation download' record the one whose code they write; to name one yourself, put its compilation.id right after 'report progress' or 'report failure'.",
+        "No Compilation is recorded for this Project, so nothing was sent. 'firstdraft compile' and 'firstdraft compilation download' record the one whose code they write; to name one yourself, put its compilation.id right after 'report progress' or 'report failure'.",
     });
 
     // With reports off, the account read settles it first.
@@ -1067,7 +1067,7 @@ test("a malformed Compilation record is reported, and nothing is sent", async (c
 });
 
 /**
- * Writes the record that plan compile and compilation download leave.
+ * Writes the record that compile and compilation download leave.
  *
  * @param {string} stateDirectory
  * @param {string} compilationId

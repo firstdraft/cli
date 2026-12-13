@@ -1,20 +1,19 @@
 # First Draft CLI
 
-firstdraft is the command-line client shared by First Draft agents and automation. It manages local Foundation Plan
-files, calls the versioned Service API, exposes reviewed analysis and GapSets, and materializes verified
-Compilations.
+The First Draft CLI manages local Plans, publishes Revisions, reads Analysis and GapSets, and materializes verified Compilations.
 
 Follow the [local guide](https://firstdraft.github.io/firstdraft/docs/guides/local-app.html).
-Publish the Plan and any Screens. Run `firstdraft plan status --wait`. After the owner
+Publish the Plan with `firstdraft revision publish`. Include `--screens` or `--decisions` for the files
+the owner wants to share. Run `firstdraft revision status --wait`. After the owner
 [approves the pair](docs/commands.md#compile-the-current-plan), run
-`firstdraft plan compile --revision <uuid> --analysis <uuid>`. Output defaults to the current folder.
+`firstdraft compile --revision <uuid> --analysis <uuid>`. Output defaults to the current folder.
 No GitHub push is required. [Drawing Board](https://github.com/firstdraft/drawing-board#build-an-app-with-first-draft)
 is the Codespaces fallback.
 
 ## What this repository owns
 
 - local Plan initialization, UUIDs, application keys, and source hashing;
-- conditional whole-document push and conflict reporting;
+- conditional Revision publication and conflict reporting;
 - analysis polling and complete GapSet output;
 - direct Compile-and-materialize;
 - retained Compilation inspection, cancellation, and artifact download;
