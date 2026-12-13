@@ -330,6 +330,7 @@ function cancelledBody(changes = {}) {
     project: { id: PROJECT_ID, graph_version: 3 },
     compilation: {
       id: COMPILATION_ID,
+      revision_id: null,
       analysis_run_id: ANALYSIS_ID,
       graph_version: 3,
       head_source_sha256: "1".repeat(64),

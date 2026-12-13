@@ -9,6 +9,19 @@ carry no release status. The `v<version>` tag and npm show whether a version is 
 Entries start with the first version prepared after this file was added, and earlier versions have none. The
 repository's [tags](https://github.com/firstdraft/cli/tags) identify the source of each published version.
 
+## 0.14.0
+
+- Every Compile now requires the exact approved Project Revision and Analysis, including Plan-only Projects.
+  Publish with `plan push` or `screens publish`, then run `plan status --wait`. Show the owner
+  `project.revision.id` and `analysis.id` with the work to approve. Pass both to
+  `plan compile --revision <uuid> --analysis <uuid>`. Compile no longer pushes the Plan. If either ID
+  changes, review the new pair before starting work.
+- `project.revision` is null when no published review matches the current Analysis. A matching Revision
+  includes `has_screens`. The CLI verifies the selected local sources when this is true.
+- Compilation results include `revision_id`. Earlier retained Compilations can return null. Screen links
+  and `screen_revision_id` remain available for boards.
+- Use a service on API 0.12.x. The Foundation Plan format remains `firstdraft.foundation-plan/0.25`.
+
 ## 0.13.2
 
 - `plan fetch --output <new-file>` saves the verified Head. Use `--sha256` for historical bytes or `--base` for

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
-import { reviewedSources, ScreenError } from "./screens.js";
 import path from "node:path";
+import { reviewedSources, ScreenError } from "./screens.js";
+import { etagDigest } from "../plan-migration-state.js";
 
 import {
   ARTIFACT_MEDIA_TYPE,
@@ -45,6 +46,7 @@ const RESPONSE_KEYS = ["project", "compilation"];
 const PROJECT_KEYS = ["id", "graph_version"];
 const COMPILATION_KEYS = [
   "id",
+  "revision_id",
   "analysis_run_id",
   "graph_version",
   "head_source_sha256",
@@ -66,7 +68,6 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const RELEASE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const MAX_IDENTIFIER_BYTES = 256;
 const MAX_FAILURE_MESSAGE_BYTES = 4_096;
-const HEAD_ETAG_PATTERN = /^"sha256:([0-9a-f]{64})"$/;
 
 /** @type {import("../plan-state.js").PlanStateFileSystem} */
 const DEFAULT_FILE_SYSTEM = { lstatSync, readFileSync };
@@ -222,6 +223,7 @@ export class CompilationArtifactResponseInvalidError extends Error {
  * @property {{id: string, graph_version: number}} project
  * @property {{
  *   id: string,
+ *   revision_id: string | null,
  *   analysis_run_id: string,
  *   graph_version: number,
  *   head_source_sha256: string,
@@ -483,6 +485,8 @@ export async function cancelCompilation({
  * @property {string} projectId
  * @property {number} graphVersion
  * @property {string} headSourceSha256
+ * @property {string} revisionId
+ * @property {boolean} hasScreens
  * @property {string} analysisRunId
  * @property {string} compilerRelease
  * @property {{id: string, profile: string}} target
@@ -491,7 +495,6 @@ export async function cancelCompilation({
 /**
  * @typedef {object} CompileAndDownloadOptions
  * @property {string} cwd
- * @property {string} [revision]
  * @property {Map<string,Buffer>} [screenFiles]
  * @property {string} expectedEtag
  * @property {CurrentCompilationIdentity} expected
@@ -516,7 +519,6 @@ export async function cancelCompilation({
 export async function compileAndDownload({
   cwd,
   expectedEtag,
-  revision,
   screenFiles,
   expected,
   output,
@@ -549,7 +551,6 @@ export async function compileAndDownload({
     onProgress({ phase: "compilation", status: "waiting" });
     const initial = await startCompilation({
       ...context,
-      revision,
       expected,
       fetchFunction,
       createRequestSignal,
@@ -613,9 +614,9 @@ export async function compileAndDownload({
         compilerRelease: current.compilation.compiler_release,
         target: current.compilation.target,
       });
-      if (revision && typeof outputTarget !== "string") {
+      if (expected.hasScreens && typeof outputTarget !== "string") {
         try {
-          reviewedSources(cwd, revision);
+          reviewedSources(cwd, expected.revisionId);
         } catch (error) {
           if (!(error instanceof ScreenError)) throw error;
           throw new CompilationMaterializationError(
@@ -670,13 +671,12 @@ function readStartContext({ cwd, expectedEtag, expected, fileSystem }) {
     );
   }
 
-  const match = HEAD_ETAG_PATTERN.exec(expectedEtag);
-  if (match === null) {
+  const headSourceSha256 = etagDigest(expectedEtag);
+  if (headSourceSha256 === null) {
     throw new CompilationLocalStateError(
       "The saved Foundation Plan ETag cannot identify its accepted source.",
     );
   }
-  const headSourceSha256 = match[1] ?? "";
   const planSource = readLocalFile(
     path.join(cwd, ".firstdraft", "foundation-plan.json"),
     MAX_PLAN_BYTES,
@@ -727,7 +727,6 @@ function readContext({ cwd, compilationId, fileSystem }) {
  * @param {object} options
  * @param {string} options.apiUrl
  * @param {string} options.projectId
- * @param {string} [options.revision]
  * @param {string} options.etag
  * @param {CurrentCompilationIdentity} options.expected
  * @param {typeof globalThis.fetch} options.fetchFunction
@@ -737,7 +736,6 @@ async function startCompilation({
   apiUrl,
   projectId,
   etag,
-  revision,
   expected,
   fetchFunction,
   createRequestSignal,
@@ -752,7 +750,8 @@ async function startCompilation({
       headers: {
         Accept: "application/json, application/problem+json",
         "If-Match": etag,
-        ...(revision ? { "FirstDraft-Screen-Revision": revision } : {}),
+        "FirstDraft-Revision": expected.revisionId,
+        "FirstDraft-Analysis-Run": expected.analysisRunId,
       },
       redirect: "error",
       signal: createRequestSignal(REQUEST_TIMEOUT_MS),
@@ -786,7 +785,6 @@ async function startCompilation({
     responseMediaType(response) !== "application/json" ||
     parsed === null ||
     response.headers.get("location") !== parsed.compilation.status_path ||
-    parsed.compilation.screen_revision_id !== revision ||
     !matchesExpectedCompilation(parsed, expected)
   ) {
     throw new CompilationRequestOutcomeUnknownError(response.status);
@@ -883,6 +881,9 @@ function matchesExpectedCompilation(current, expected) {
     current.project.graph_version === expected.graphVersion &&
     current.compilation.graph_version === expected.graphVersion &&
     current.compilation.head_source_sha256 === expected.headSourceSha256 &&
+    current.compilation.revision_id === expected.revisionId &&
+    current.compilation.screen_revision_id ===
+      (expected.hasScreens ? expected.revisionId : undefined) &&
     current.compilation.analysis_run_id === expected.analysisRunId &&
     current.compilation.compiler_release === expected.compilerRelease &&
     current.compilation.target.id === expected.target.id &&
@@ -997,6 +998,7 @@ function parseCompilationResponse(value, projectId, compilationId) {
       !isUuidV7(compilation.screen_revision_id)) ||
     compilation.id !== compilationId ||
     !isUuidV7(compilation.id) ||
+    (compilation.revision_id !== null && !isUuidV7(compilation.revision_id)) ||
     !isUuidV7(compilation.analysis_run_id) ||
     !isGraphVersion(compilation.graph_version) ||
     compilation.graph_version !== project.graph_version ||
@@ -1043,6 +1045,7 @@ function parseCompilationResponse(value, projectId, compilationId) {
       ...(isUuidV7(compilation.screen_revision_id)
         ? { screen_revision_id: compilation.screen_revision_id }
         : {}),
+      revision_id: compilation.revision_id,
       analysis_run_id: compilation.analysis_run_id,
       graph_version: compilation.graph_version,
       head_source_sha256: /** @type {string} */ (
@@ -1186,6 +1189,7 @@ function sameCompilation(first, current) {
     current.project.id === first.project.id &&
     current.project.graph_version === first.project.graph_version &&
     current.compilation.id === first.compilation.id &&
+    current.compilation.revision_id === first.compilation.revision_id &&
     current.compilation.screen_revision_id ===
       first.compilation.screen_revision_id &&
     current.compilation.analysis_run_id === first.compilation.analysis_run_id &&

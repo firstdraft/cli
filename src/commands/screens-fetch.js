@@ -77,7 +77,7 @@ export async function fetchScreens({
   );
   if (!response.ok) {
     throw new ScreenError(
-      "First Draft could not return this review's source. Check the review ID and that the service supports screens fetch (API 0.11.1).",
+      "First Draft could not return this review's source. Check the review ID and that the service supports screens fetch (API 0.12.0).",
       response.status,
       isProblemBody(response, body) ? problemProjection(body) : undefined,
     );

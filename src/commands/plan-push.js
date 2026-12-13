@@ -77,7 +77,6 @@ export class PlanPushStateWriteError extends Error {
 /**
  * @typedef {object} PushPlanOptions
  * @property {string} [ifMatch]
- * @property {boolean} [holdsRootReservation]
  * @property {string} cwd
  * @property {string} [apiUrl]
  * @property {typeof globalThis.fetch} [fetchFunction]
@@ -107,10 +106,7 @@ export class PlanPushStateWriteError extends Error {
  */
 export async function pushPlan(options) {
   const state = readPlanState(options);
-  if (
-    !options.holdsRootReservation &&
-    (state.reserved || state.foundation_plan_etag)
-  )
+  if (state.reserved || state.foundation_plan_etag)
     return withPlanStateLock(path.join(options.cwd, ".firstdraft"), () =>
       pushCurrentPlan(options),
     );

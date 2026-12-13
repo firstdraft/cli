@@ -41,7 +41,7 @@ export function createPlanCompileProgressReporter(writer) {
     if (progress.phase === "analysis") {
       write(
         progress.status === "waiting"
-          ? "Analyzing Foundation Plan..."
+          ? "Checking the approved Revision and Analysis..."
           : "Foundation Plan analysis valid.",
       );
       return;

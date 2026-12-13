@@ -25,6 +25,7 @@ import { VERSION } from "../src/version.js";
 const PROJECT_ID = "01900000-0000-7000-8000-000000000301";
 const OTHER_PROJECT_ID = "01900000-0000-7000-8000-000000000302";
 const ANALYSIS_ID = "01900000-0000-7000-8000-000000000401";
+const REVISION_ID = "01900000-0000-7000-8000-000000000403";
 const OTHER_ANALYSIS_ID = "01900000-0000-7000-8000-000000000402";
 const SUBJECT_ID = "01900000-0000-7000-8000-000000000501";
 const API_URL = "https://api.example.test";
@@ -54,8 +55,10 @@ Environment:
   FIRSTDRAFT_API_TOKEN          Authenticate production or custom API origins
   FIRSTDRAFT_STAGING_API_TOKEN  Authenticate staging.firstdraft.com
 
-The command uses only the API origin pinned by a successful plan push.
-Without --wait, it makes exactly one status request.
+Read the published Plan's Analysis from this Project's saved origin.
+Without --wait, the command makes exactly one status request.
+For Compile approval, show project.revision.id and analysis.id together.
+A null project.revision means there is no matching review to approve.
 `;
 const INVALID_ARGUMENTS = jsonOutput({
   error: "invalid_arguments",
@@ -69,7 +72,7 @@ const LOCAL_INPUT_UNREADABLE = jsonOutput({
 const PROJECT_NOT_PUSHED = jsonOutput({
   error: "project_not_pushed",
   detail:
-    "The local Foundation Plan has not been pushed successfully. Run 'firstdraft plan push' before requesting analysis status.",
+    "Publish with 'firstdraft plan push' or 'firstdraft screens publish' before requesting analysis status.",
 });
 
 test("plan status help has no local or network prerequisites", async () => {
@@ -209,6 +212,11 @@ test("additive response fields are ignored rather than leaked or rejected", asyn
     canary: "canary-secret-envelope",
     project: {
       ...expected.project,
+      revision: {
+        id: REVISION_ID,
+        has_screens: false,
+        canary: "canary-secret-revision",
+      },
       canary: "canary-secret-project",
     },
     analysis: {
@@ -547,6 +555,61 @@ test("wait stops on its first failed read instead of repairing it speculatively"
   }
 });
 
+test("status distinguishes no matching review, Plan-only and Screen Revisions", async (context) => {
+  const cwd = remoteDirectory(context);
+  for (const revision of [
+    null,
+    { id: REVISION_ID, has_screens: false },
+    { id: REVISION_ID, has_screens: true },
+  ]) {
+    const body = analysisBody("valid", { project: { revision } });
+    const result = await invoke(["plan", "status"], {
+      cwd,
+      fetchFunction: recordingFetch([jsonResponse(body)], []),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), body);
+  }
+  for (const revision of [
+    undefined,
+    {},
+    { id: REVISION_ID },
+    { id: REVISION_ID, has_screens: "false" },
+    { id: "01900000-0000-7000-8000-00000000040A", has_screens: true },
+    { id: "canary", has_screens: true },
+  ]) {
+    const body = analysisBody("valid", { project: { revision } });
+    const result = await invoke(["plan", "status"], {
+      cwd,
+      fetchFunction: recordingFetch([jsonResponse(body)], []),
+    });
+    assert.equal(result.status, 1);
+    assert.equal(JSON.parse(result.stderr).error, "invalid_server_response");
+    assert.doesNotMatch(result.stderr, /canary/);
+  }
+});
+
+test("wait detects a changed Revision even with the same Analysis", async (context) => {
+  const cwd = remoteDirectory(context);
+  const result = await invoke(["plan", "status", "--wait"], {
+    cwd,
+    planStatusSleep: async () => {},
+    fetchFunction: recordingFetch(
+      [
+        jsonResponse(analysisBody("processing")),
+        jsonResponse(
+          analysisBody("valid", {
+            project: { revision: { id: OTHER_PROJECT_ID, has_screens: true } },
+          }),
+        ),
+      ],
+      [],
+    ),
+  });
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stderr).error, "analysis_changed");
+});
+
 test("wait does not follow a replacement analysis silently", async (context) => {
   const cwd = remoteDirectory(context);
   const first = analysisBody("processing");
@@ -569,7 +632,7 @@ test("wait does not follow a replacement analysis silently", async (context) => 
     stderr: jsonOutput({
       error: "analysis_changed",
       detail:
-        "The current analysis changed while waiting. Run 'firstdraft plan status --wait' again to follow the latest analysis.",
+        "The current Revision or Analysis changed while waiting. Run 'firstdraft plan status --wait' again and review the current pair.",
       current: replacement,
     }),
   });
@@ -1208,6 +1271,7 @@ function analysisBody(status, overrides = {}) {
   const project = {
     id: PROJECT_ID,
     graph_version: 1,
+    revision: { id: REVISION_ID, has_screens: false },
     ...overrides.project,
   };
   const preliminaryAnalysis = {

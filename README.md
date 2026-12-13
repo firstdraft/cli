@@ -4,12 +4,12 @@ firstdraft is the command-line client shared by First Draft agents and automatio
 files, calls the versioned Service API, exposes reviewed analysis and GapSets, and materializes verified
 Compilations.
 
-Start with the [local development guide](https://firstdraft.github.io/firstdraft/docs/guides/local-app.html):
-install the CLI and Skill, then compile into your current folder with `firstdraft plan compile --output .`. No Drawing Board
-clone or GitHub push is required. The [Drawing Board guide](https://github.com/firstdraft/drawing-board#build-an-app-with-first-draft)
+Follow the [local guide](https://firstdraft.github.io/firstdraft/docs/guides/local-app.html).
+Publish the Plan and any Screens. Run `firstdraft plan status --wait`. After the owner
+[approves the pair](docs/commands.md#compile-the-current-plan), run
+`firstdraft plan compile --revision <uuid> --analysis <uuid>`. Output defaults to the current folder.
+No GitHub push is required. [Drawing Board](https://github.com/firstdraft/drawing-board#build-an-app-with-first-draft)
 is the Codespaces fallback.
-
-`--output .` is also the default, so `firstdraft plan compile` alone writes to the current folder.
 
 ## What this repository owns
 

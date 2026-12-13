@@ -359,7 +359,7 @@ async function publishCurrentScreens({
   };
 }
 
-/** @param {string} cwd @param {string|undefined} revision @param {boolean} [retained] */
+/** @param {string} cwd @param {string} revision @param {boolean} [retained] */
 export function reviewedSources(cwd, revision, retained = false) {
   try {
     return loadReviewedSources(cwd, revision, retained);
@@ -372,27 +372,16 @@ export function reviewedSources(cwd, revision, retained = false) {
   }
 }
 
-/** @param {string} cwd @param {string|undefined} revision @param {boolean} [retained] */
+/** @param {string} cwd @param {string} revision @param {boolean} [retained] */
 function loadReviewedSources(cwd, revision, retained) {
   const receipt =
     (retained && isUuidV7(revision) ? readReview(cwd, revision) : null) ??
     readReview(cwd);
-  if (!receipt && !revision) {
-    if (
-      !retained &&
-      existsSync(path.join(cwd, ".firstdraft", "state.json")) &&
-      readPlanState({ cwd }).reserved
-    )
-      throw new ScreenError(
-        "Publish the screens and obtain approval for the revision before Compile.",
-      );
-    return;
-  }
   if (!receipt || receipt.id !== revision)
     throw new ScreenError(
       retained
         ? "Restore the local receipt for this Compilation’s screen revision in the planning folder before downloading."
-        : "Compile with --revision followed by the approved screen revision ID.",
+        : "Restore the matching local Screen review receipt and sources before compiling the approved Revision and Analysis.",
     );
   const sources = loadSources(cwd);
   if (
