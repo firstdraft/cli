@@ -7,7 +7,7 @@ The CLI contains the auditable command shell, the agent's `start` check, browser
 login in one command or in two steps that an agent runs, local Foundation Plan
 initialization, hosted Project creation and screen review, local application-key and UUID generation, conditional Revision publication, whole-graph analysis
 status polling, direct Compile-and-materialize, retained-Compilation inspection and
-cancellation, the account's report setting, progress and failure reports, notes, and maintenance-item listing,
+cancellation, optional live previews, the account's report setting, progress and failure reports, notes, and maintenance-item listing,
 inspection, resolution, deferral, and owner questions. It requires API contract `0.12.0` or a later patch on the same minor line. The [changelog](https://github.com/firstdraft/cli/blob/main/CHANGELOG.md) describes each version.
 [What the CLI sends](#what-the-cli-sends) lists every request and what it carries.
 
@@ -18,6 +18,8 @@ inspection, resolution, deferral, and owner questions. It requires API contract 
 | `firstdraft start`                    | Yes     | Check versions, login, and reports before other work                        |
 | `firstdraft project start`            | Yes     | Create or reopen the owner’s Project before a Plan                          |
 | `firstdraft project status`           | Yes     | Read the latest publication, Head, Analysis summary and theme               |
+| `firstdraft preview`                  | Yes     | Start or resume a shareable development app                                 |
+| `firstdraft preview stop`             | Yes     | Retire this workspace's preview link                                        |
 | `firstdraft project browser`          | Yes     | Pair an in-app browser for read-only Project review                         |
 | `firstdraft revision fetch`           | Yes     | Restore one published Revision into a new folder                            |
 | `firstdraft revision publish`         | Yes     | Publish the Plan with optional Screens and Decisions                        |
@@ -323,8 +325,8 @@ that stable CLI error.
 
 The CLI sends nothing on its own: no telemetry, no background request, and no separate update check. A command sends
 only its own requests, listed under [Service endpoints](#service-endpoints); `plan init`, `generate`, and `--help`
-make none. Each request carries the selected token (except the OAuth requests of `login` and `logout`) and this
-header:
+make none. The service receives the selected token except on OAuth requests. Only service requests carry
+this header. [Preview traffic](#share-a-live-preview) uses a separate hostname and credential.
 
 ```text
 FirstDraft-Client: cli/<version>; plugin/<version>; agent/<name>; os/<platform>
@@ -344,6 +346,8 @@ Beyond the header, a command sends only what it needs:
 | `start`                                       | An account read, and nothing without a token                                                                                                                                                                                        |
 | `project start`                               | The reserved Project ID in the request path                                                                                                                                                                                         |
 | `project status`                              | Project ID                                                                                                                                                                                                                          |
+| `preview`                                     | Project ID, fingerprint of the publisher proof, original GapSet digest and known Compilation ID. The tunnel receives the proof and serves visitor traffic.                                                                          |
+| `preview stop`                                | Project ID and preview grant ID                                                                                                                                                                                                     |
 | `project browser`                             | Project ID, then the request ID and the browser's public code when confirming                                                                                                                                                       |
 | `revision fetch`                              | Project ID and requested Revision ID                                                                                                                                                                                                |
 | `revision publish`                            | Project ID, theme read on a pinned origin, Revision ID, previous Revision and Head preconditions, Plan text. `--screens` adds declared HTML, assets and board metadata. `--decisions` adds Decisions. Retries send the staged body. |
@@ -853,6 +857,61 @@ record stays as it was, and one `First Draft:` line on standard error names the 
 and notes. Only a report, or a note about generated code, that names no Compilation reads the record; one that is not
 exactly this shape stops it with `local_input_unreadable`.
 
+## Share a live preview
+
+```sh
+firstdraft preview [--compilation <uuid>] [--staging]
+firstdraft preview stop [--staging]
+```
+
+Anyone with the link can open the app, submit forms and change its data. Use an enabled account, a trusted
+sample app and local development PostgreSQL on a Unix socket. Keep personal data, real integrations, credentials
+and development `.env` files out of this workspace. The CLI serves the working directory, including local edits.
+The app runs with your workspace permissions. No First Draft login is required to visit. The preview
+server requires Rails test mail delivery and, for Active Storage, a local disk default. Check outbound
+email and hosted storage separately. App-specific code can still call external services.
+
+From the generated app root on Linux x64 or arm64, prepare dependencies, assets and sample data once. Have
+`setpriv` from util-linux, `bundle` and the app's Ruby on PATH. For a prepared workshop runtime, activate the
+original directory and set `FIRSTDRAFT_PREVIEW_RUNTIME` to its absolute path. That opts into its `db start`
+helper for the original socket. Otherwise start PostgreSQL yourself. Preview never initializes, migrates,
+resets, seeds or stops the database.
+
+Start `firstdraft preview` as a background task in your coding environment. The command stays in the
+foreground. On success it prints one JSON object with `project_id`, `compilation_id`, `preview_url` and
+`expires_at`. Share `preview_url`. Check a real page and interaction separately. The link lasts at most
+one hour. Repeating the command while healthy returns the same receipt and exits. If the workspace sleeps
+or the command exits, run it again in the same app folder with the original login and configuration.
+When the saved files and database survive, the same unexpired link can return. A fresh workspace or an
+expired grant needs a new link. Check for an interrupted save before resubmitting a form.
+
+Ctrl+C pauses serving. `firstdraft preview stop` retires the saved link, including while serving is paused.
+It prints `project_id` and `stopped: true` on confirmation. Allow time for the connector to disconnect.
+A new start gets a new URL.
+
+The registration uses the Project and original `.firstdraft/gaps.json` digest. A fresh clone uses the
+origin selected as for login. The build must have a reviewed Revision. When several Compilations
+have identical GapSets, pass `--compilation` with the original ID from the Compile or download receipt.
+The planning folder's latest download can belong to another output. A resume keeps the saved Compilation.
+The private proof and receipt live in `firstdraft/previews` beside the CLI credentials, outside the repo.
+Keep this configuration private. The app and connector receive no CLI token through their environment.
+
+The CLI downloads a digest-pinned [frpc](https://github.com/fatedier/frp)
+from `https://tunnel.firstdraft.build/clients/{sha256}/frpc` and verifies its cache before each launch.
+The upstream license is at `/clients/{sha256}/LICENSE`. The connector sends the preview proof over WSS
+to `tunnel.firstdraft.build` and forwards HTTP and WebSocket traffic to a dedicated Rails socket.
+Use the public trial only with the matching First Draft service. Staging and custom service tests need
+their own isolated gateway and DNS. When the workspace requires its HTTPS proxy, launch the CLI
+with [Node's proxy support](https://nodejs.org/api/cli.html#node_use_env_proxy1) enabled
+(`NODE_USE_ENV_PROXY=1` on Node 24).
+The CLI checks Rails `/ready` locally and allows 45 seconds for the gateway to reach it before printing
+the link. If an earlier launcher is shutting down, a new launch can take over. The CLI rechecks
+the route every 20 seconds. Three consecutive failures while the app is ready locally stop the app
+and connector. Local interruptions, such as a pending migration, reset that count.
+An interruption leaves the grant resumable until stopped or expired. Allow outbound
+HTTPS to the service and HTTPS/WSS to the tunnel hostname. This trial uses one gateway per service
+environment. A staging or custom server needs its own matching gateway configuration.
+
 ## Inspect a retained Compilation
 
 These lower-level commands are for callers that already hold a retained Compilation ID from authenticated API
@@ -895,7 +954,8 @@ Successful root adoption is intentionally one-way. The original `.firstdraft` au
 Rails setup, preview, and tests, and `report` and `note`, from the generated application root, where
 the CLI finds the archived Project and failure frames are relative to the application. A successful download
 [records](#record-the-compilation-whose-code-was-written) the Compilation it wrote, as `compile` does. Retain the archive when further First Draft
-authoring is useful. The CLI does not run or qualify the generated application's setup, preview, or test commands.
+authoring is useful. Compile leaves setup, preview and tests to the caller. The separate
+[preview command](#share-a-live-preview) can run the prepared development server.
 Compiling a later Plan revision does not overwrite an already adopted root: choose a new absent output and
 deliberately reconcile it with application work.
 
@@ -1192,45 +1252,50 @@ contract exactly, including its Project ID, Environment name, and item ID. See
 The CLI calls these Service API routes. The `/v1` routes send the selected token as a Bearer credential.
 `account` and `start` read `/v1/account` at the origin selected as for `login`. The report and note commands,
 the `maintain` index and other Project requests use the Project's pinned origin. In an application clone without
-planning state, `revision setup`, maintenance commands and `deployed_error` use the origin selected as for `login`.
+planning state, `preview`, `revision setup`, maintenance commands and `deployed_error` use the origin selected as for `login`.
 The `/oauth` routes go to the origin selected for `login` or `logout` and send form-encoded OAuth parameters
 without a Bearer credential. Every request refuses redirects and has a bounded
 timeout. Each request takes its method and path from one
 `SERVICE_ROUTES` entry in `src/api-response.js`. `test/service-endpoints.test.js` fails when this table and
 `SERVICE_ROUTES` differ, or when no file in `src/` uses a declared route.
 
-| Method | Path                                                                                       | Purpose                                       |
-| ------ | ------------------------------------------------------------------------------------------ | --------------------------------------------- |
-| `PUT`  | `/v1/projects/{project_id}`                                                                | Start or reopen an owned Project              |
-| `GET`  | `/v1/projects/{project_id}`                                                                | Inspect Project and selected theme            |
-| `POST` | `/v1/projects/{project_id}/review-sessions`                                                | Start a browser review request                |
-| `POST` | `/v1/projects/{project_id}/review-sessions/{request_id}/confirm`                           | Confirm the browser for a request             |
-| `GET`  | `/v1/projects/{project_id}/revisions/{revision_id}/source`                                 | Fetch pinned Revision sources                 |
-| `PUT`  | `/v1/projects/{project_id}/revisions/{revision_id}`                                        | Publish a Revision                            |
-| `POST` | `/v1/projects/{project_id}/foundation-plan/check`                                          | Check Plan privately                          |
-| `GET`  | `/v1/projects/{project_id}/foundation-plan/source`                                         | Read exact Head or historical Plan bytes      |
-| `GET`  | `/v1/projects/{project_id}/foundation-plan/migration`                                      | Preview migration or read the current sources |
-| `POST` | `/v1/projects/{project_id}/foundation-plan/migration`                                      | Apply or replay the saved preview             |
-| `GET`  | `/v1/projects/{project_id}/analysis`                                                       | Read the Head's current analysis              |
-| `GET`  | `/v1/projects/{project_id}/setup`                                                          | Read the reviewed Plan's setup steps          |
-| `POST` | `/v1/projects/{project_id}/compilations`                                                   | Start a Compilation of the Head               |
-| `GET`  | `/v1/projects/{project_id}/compilations/{compilation_id}`                                  | Read one retained Compilation                 |
-| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/cancel`                           | Cancel that Compilation                       |
-| `GET`  | `/v1/projects/{project_id}/compilations/{compilation_id}/artifact`                         | Download that Compilation's artifact          |
-| `GET`  | `/v1/account`                                                                              | Read whether the account reports              |
-| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/progress-reports`                 | Send a progress report                        |
-| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/failure-reports`                  | Send a failure report                         |
-| `POST` | `/v1/projects/{project_id}/notes`                                                          | Send a note                                   |
-| `GET`  | `/v1/projects/{project_id}/environments/{environment_name}/items`                          | List an Environment's open items              |
-| `GET`  | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}`                | Read one item with its evidence               |
-| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/resolution`     | Resolve that item                             |
-| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/deferral`       | Defer that item until a time                  |
-| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/owner-question` | Record a question for its owner               |
-| `POST` | `/oauth/token`                                                                             | Exchange a login grant for a token            |
-| `POST` | `/oauth/device_authorization`                                                              | Start a device-flow login                     |
-| `POST` | `/oauth/revoke`                                                                            | Revoke a saved token                          |
+| Method | Path                                                                                       | Purpose                                         |
+| ------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| `POST` | `/v1/projects/{project_id}/previews`                                                       | Authorize a development preview                 |
+| `POST` | `/v1/projects/{project_id}/previews/{id}/stop`                                             | Retire that preview                             |
+| `GET`  | `/clients/{sha256}/frpc`                                                                   | Download the pinned client from the tunnel host |
+| `GET`  | `/ready/{name}`                                                                            | Check app readiness through the tunnel host     |
+| `PUT`  | `/v1/projects/{project_id}`                                                                | Start or reopen an owned Project                |
+| `GET`  | `/v1/projects/{project_id}`                                                                | Inspect Project and selected theme              |
+| `POST` | `/v1/projects/{project_id}/review-sessions`                                                | Start a browser review request                  |
+| `POST` | `/v1/projects/{project_id}/review-sessions/{request_id}/confirm`                           | Confirm the browser for a request               |
+| `GET`  | `/v1/projects/{project_id}/revisions/{revision_id}/source`                                 | Fetch pinned Revision sources                   |
+| `PUT`  | `/v1/projects/{project_id}/revisions/{revision_id}`                                        | Publish a Revision                              |
+| `POST` | `/v1/projects/{project_id}/foundation-plan/check`                                          | Check Plan privately                            |
+| `GET`  | `/v1/projects/{project_id}/foundation-plan/source`                                         | Read exact Head or historical Plan bytes        |
+| `GET`  | `/v1/projects/{project_id}/foundation-plan/migration`                                      | Preview migration or read the current sources   |
+| `POST` | `/v1/projects/{project_id}/foundation-plan/migration`                                      | Apply or replay the saved preview               |
+| `GET`  | `/v1/projects/{project_id}/analysis`                                                       | Read the Head's current analysis                |
+| `GET`  | `/v1/projects/{project_id}/setup`                                                          | Read the reviewed Plan's setup steps            |
+| `POST` | `/v1/projects/{project_id}/compilations`                                                   | Start a Compilation of the Head                 |
+| `GET`  | `/v1/projects/{project_id}/compilations/{compilation_id}`                                  | Read one retained Compilation                   |
+| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/cancel`                           | Cancel that Compilation                         |
+| `GET`  | `/v1/projects/{project_id}/compilations/{compilation_id}/artifact`                         | Download that Compilation's artifact            |
+| `GET`  | `/v1/account`                                                                              | Read whether the account reports                |
+| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/progress-reports`                 | Send a progress report                          |
+| `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/failure-reports`                  | Send a failure report                           |
+| `POST` | `/v1/projects/{project_id}/notes`                                                          | Send a note                                     |
+| `GET`  | `/v1/projects/{project_id}/environments/{environment_name}/items`                          | List an Environment's open items                |
+| `GET`  | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}`                | Read one item with its evidence                 |
+| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/resolution`     | Resolve that item                               |
+| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/deferral`       | Defer that item until a time                    |
+| `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/owner-question` | Record a question for its owner                 |
+| `POST` | `/oauth/token`                                                                             | Exchange a login grant for a token              |
+| `POST` | `/oauth/device_authorization`                                                              | Start a device-flow login                       |
+| `POST` | `/oauth/revoke`                                                                            | Revoke a saved token                            |
 
-`project start` reserves or reopens a Project. `project status` reads the Project. `project browser` starts
+`preview` registers with the service and checks the app through the tunnel. `preview stop` revokes the
+grant. The two tunnel GETs omit service credentials and client metadata. `project start` reserves or reopens a Project. `project status` reads the Project. `project browser` starts
 a read-only browser request and `project browser --confirm` confirms it. `revision publish` sends
 one conditional Revision PUT. A fresh upload with Screens first reserves the Project if needed and reads its
 theme. `revision fetch` reads a pinned source and `revision setup` reads setup, with `?review=` when pinned.
@@ -1254,7 +1319,7 @@ The Revision PUT uses `application/vnd.firstdraft.revision+json`, a `previous_re
 `FirstDraft-Revision`, `FirstDraft-Analysis-Run` and `FirstDraft-Request-Id`. The cancel `POST` sends no precondition header. The resolution, deferral, and owner-question `POST`s send
 a JSON body and no precondition header.
 
-The CLI accepts API contract `0.12.0` or a later patch on the same minor line. Only `project browser` needs
+The CLI accepts API contract `0.12.0` or a later patch on the same minor line. `preview` needs API contract `0.12.2` or later on that line. `project browser` needs
 API contract `0.12.1` or later on that line. With API contract `0.12.0`, use the ordinary review URL.
 `API_CONTRACT_RANGE` in `src/service-client.js` declares the CLI range,
 `release/compatibility.json` declares it for the Service's release compatibility check, and

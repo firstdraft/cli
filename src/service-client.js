@@ -161,9 +161,10 @@ export function createServiceSession({
   /**
    * @param {string} origin
    * @param {Response} response
+   * @param {AbortSignal} [signal]
    * @returns {Promise<Response>} the response, rebuilt when its body was read
    */
-  async function observe(origin, response) {
+  async function observe(origin, response, signal) {
     // A pair is compared only when both of its versions are readable.
     const pair =
       installed === null
@@ -203,7 +204,7 @@ export function createServiceSession({
       // The body is read here rather than through a clone: a tee holds a
       // cancelled branch until the other branch is read, so an oversized
       // body would stall. The command gets the same bytes back.
-      const { body, problem } = await readLimitProblem(response);
+      const { body, problem } = await readLimitProblem(response, signal);
       stop = new RateLimitedError({
         retryAt: retryTime(response.headers.get("retry-after"), now),
         response: problem,
@@ -281,7 +282,11 @@ export function createServiceSession({
           headers: { ...init?.headers, "FirstDraft-Client": clientHeader },
         });
         const url = new URL(input instanceof Request ? input.url : input);
-        return observe(url.origin, response);
+        const signal =
+          init?.signal === undefined && input instanceof Request
+            ? input.signal
+            : init?.signal;
+        return observe(url.origin, response, signal ?? undefined);
       };
       return serviceFetch;
     },
@@ -479,16 +484,17 @@ function retryTime(value, now) {
     .replace(/\.\d{3}Z$/, "Z");
 }
 
-/** @param {Response} response */
-async function readLimitProblem(response) {
+/** @param {Response} response @param {AbortSignal} [signal] */
+async function readLimitProblem(response, signal) {
   let bytes;
   try {
-    bytes = await readResponseBytes(response, MAX_LIMIT_PROBLEM_BYTES);
+    bytes = await readResponseBytes(response, MAX_LIMIT_PROBLEM_BYTES, signal);
   } catch (error) {
     // The limit still applies when its explanation cannot be read.
     if (
       error instanceof FirstDraftNetworkError ||
-      error instanceof FirstDraftProtocolError
+      error instanceof FirstDraftProtocolError ||
+      (signal?.aborted && error === signal.reason)
     ) {
       return { body: null, problem: null };
     }

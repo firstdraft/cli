@@ -1,6 +1,6 @@
 # First Draft CLI
 
-The First Draft CLI manages local Plans, publishes Revisions, reads Analysis and GapSets, and materializes verified Compilations.
+Publish a Foundation Plan, review the Analysis and download the Compiled app.
 
 Follow the [local guide](https://firstdraft.github.io/firstdraft/docs/guides/local-app.html).
 Publish the Plan with `firstdraft revision publish`. Include `--screens` or `--decisions` for the files
@@ -15,7 +15,7 @@ is the Codespaces fallback.
 - local Plan initialization, UUIDs, application keys, and source hashing;
 - conditional Revision publication and conflict reporting;
 - analysis polling and complete GapSet output;
-- direct Compile-and-materialize;
+- Compile and [optional live previews](docs/commands.md#share-a-live-preview) for sample apps;
 - retained Compilation inspection, cancellation, and artifact download;
 - terminal output, exit status, and recovery contracts;
 - the npm package with live screen publication; and
@@ -93,7 +93,7 @@ Pin an exact compatible version when a repeatable installation matters. The
 The published package:
 
 - installs the firstdraft executable;
-- runs reviewed JavaScript source directly;
+- runs JavaScript directly. Preview adds a Rack file and a digest-checked frpc download;
 - publishes declared HTML and assets without a browser installation;
 - sends nothing in the background or beyond the command the caller runs. [What the CLI sends](docs/commands.md#what-the-cli-sends)
   lists each command's requests and their `FirstDraft-Client` header: CLI and plugin versions, agent, and operating

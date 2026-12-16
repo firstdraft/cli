@@ -53,8 +53,8 @@ Pass Node test options through `npm test` to focus a run while retaining discove
 npm test -- --test-name-pattern="compilation"
 ```
 
-To reproduce the length-delimited SHA-256 used by external evidence to identify packaged JavaScript runtime inputs
-(`package.json`, `bin/firstdraft.js`, and every `.js` file under `src/`), run:
+To reproduce the length-delimited SHA-256 used by external evidence to identify packaged runtime inputs
+(`package.json`, `bin/firstdraft.js`, and every `.js` and `.ru` file under `src/`), run:
 
 ```sh
 node scripts/runtime-digest.js

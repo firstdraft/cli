@@ -142,6 +142,13 @@ import {
   noteArgumentsValid,
   noteBody,
 } from "./commands/note.js";
+import {
+  registerPreview,
+  stopPreview,
+  PreviewRegistrationError,
+} from "./commands/preview.js";
+import { runLivePreview, connectorDigest } from "./preview-runtime.js";
+import { acquire, previewState, PreviewError } from "./preview-state.js";
 import { readLoginState, readReadiness } from "./commands/start.js";
 import {
   FirstDraftNetworkError,
@@ -193,6 +200,7 @@ Commands:
   maintain     List, inspect, and act on a deployed application's items
   note         Send a note about a problem with First Draft
   plan         Work with Foundation Plans
+  preview      Share or resume the app from a Linux coding workspace
   project      Start or inspect a hosted Project
   report       Send a progress or failure report to First Draft
   revision     Publish, inspect, fetch, or read setup for a Revision
@@ -202,6 +210,23 @@ Options:
       --staging  Use staging for API commands (production is the default)
   -h, --help     Show help
   -V, --version  Show version
+`;
+
+const PREVIEW_HELP = `First Draft CLI
+
+Usage:
+  firstdraft preview [--compilation <uuid>] [--staging]
+  firstdraft preview stop [--staging]
+
+Anyone with the link can use this development app. Use only sample data
+and a trusted Linux workspace. Keep the command running in the background.
+Run it again here to resume the same link before it expires. Ctrl+C pauses
+the preview. Use 'firstdraft preview stop' to retire the link.
+
+Options:
+      --compilation <uuid>  Identify the original Compilation when needed
+      --staging             Use staging
+  -h, --help                Show help
 `;
 
 const ACCOUNT_HELP = `First Draft CLI
@@ -1002,6 +1027,7 @@ const PINNED_NOT_PUSHED_DETAIL =
  * @property {(delayMs: number, signal?: AbortSignal) => Promise<void>} [loginSleep]
  * @property {() => number} [loginNow]
  * @property {import("./oauth.js").StartLoopbackServer} [startLoopbackServer]
+ * @property {{digest:typeof connectorDigest,run:typeof runLivePreview,acquire:typeof acquire}} [previewRuntime]
  * @property {() => number} [serviceNow] the clock for a limit's retry time
  */
 
@@ -1055,7 +1081,7 @@ const PINNED_NOT_PUSHED_DETAIL =
  */
 
 /**
- * @typedef {AccountCommandOptions & {cwd?: string, getCwd: () => string, planStateFileSystem?: import("./plan-state.js").PlanStateFileSystem}} ServiceCommandOptions
+ * @typedef {AccountCommandOptions & {cwd?: string, getCwd: () => string, previewRuntime?: RunOptions["previewRuntime"], planStateFileSystem?: import("./plan-state.js").PlanStateFileSystem}} ServiceCommandOptions
  */
 
 /** @param {RunOptions} options */
@@ -1088,6 +1114,7 @@ export async function run({
   loginNow,
   startLoopbackServer,
   serviceNow,
+  previewRuntime,
 }) {
   const staging = argv[0] === "--staging";
   if (staging) argv = argv.slice(1);
@@ -1127,6 +1154,7 @@ export async function run({
   }
 
   if (
+    argv[0] === "preview" ||
     argv[0] === "account" ||
     argv[0] === "note" ||
     argv[0] === "report" ||
@@ -1134,11 +1162,13 @@ export async function run({
   ) {
     const commands = {
       account: runAccount,
+      preview: runPreview,
       note: runNote,
       report: runReport,
       start: runStart,
     };
     return commands[argv[0]]({
+      previewRuntime,
       argv: argv.slice(1),
       stdout,
       stderr,
@@ -3218,6 +3248,136 @@ function writePlanRecoveryError(stderr, error, kind, apply) {
     return 1;
   }
   throw error;
+}
+
+/** @param {ServiceCommandOptions} options */
+async function runPreview(options) {
+  const { argv, stdout, stderr, service } = options;
+  const parsed = parseArguments(() =>
+    parseArgs({
+      args: [...argv],
+      options: {
+        compilation: { type: "string" },
+        staging: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+      },
+      allowPositionals: true,
+      strict: true,
+      tokens: true,
+    }),
+  );
+  if (
+    !parsed ||
+    repeatedValueOption(parsed.tokens) ||
+    parsed.positionals.length > 1 ||
+    (parsed.positionals.length === 1 &&
+      (parsed.positionals[0] !== "stop" ||
+        parsed.values.compilation !== undefined)) ||
+    (parsed.values.compilation !== undefined &&
+      !isUuidV7(parsed.values.compilation))
+  ) {
+    writeInvalidArguments(
+      stderr,
+      "Invalid arguments. Run 'firstdraft preview --help' for usage.",
+    );
+    return 2;
+  }
+  if (parsed.values.help) {
+    stdout.write(PREVIEW_HELP);
+    return 0;
+  }
+  let inferredOrigin;
+  try {
+    const project = authenticatePinnedProject(
+      { ...options, staging: options.staging || parsed.values.staging },
+      { fromApplication: true },
+    );
+    if (!project) {
+      writeAuthenticationRequired(stderr);
+      return 1;
+    }
+    if (project.fromApplication) inferredOrigin = project.apiUrl;
+    const runtime = options.previewRuntime ?? {
+      digest: connectorDigest,
+      run: runLivePreview,
+      acquire,
+    };
+    const stopping = parsed.positionals[0] === "stop";
+    const digest = stopping ? "" : runtime.digest();
+    const state = previewState({
+      ...project,
+      credentials: options.credentials,
+    });
+    const unlock = await runtime.acquire(state.key);
+    if (!unlock)
+      throw new PreviewError(
+        "Another preview request is in progress. Retry in a moment.",
+      );
+    const request = {
+      ...project,
+      state,
+      compilationId: parsed.values.compilation,
+      createRequestSignal: options.createRequestSignal,
+      throwIfStopped: service.throwIfStopped,
+    };
+    let registration;
+    try {
+      if (stopping) {
+        writeJson(stdout, await service.settle(stopPreview(request)));
+        return 0;
+      }
+      registration = await service.settle(registerPreview(request));
+    } finally {
+      unlock();
+    }
+    const receipt = registration.receipt;
+    await runtime.run({
+      registration,
+      state,
+      cwd: project.cwd,
+      digest,
+      ready: () => writeJson(stdout, receipt),
+    });
+    return 0;
+  } catch (error) {
+    const status = writePinnedProjectError(stderr, error);
+    if (status !== null) return status;
+    if (error instanceof PreviewRegistrationError) {
+      if (isAuthenticationProblem(error.status, error.problem)) {
+        writeAuthenticationRequired(stderr, error.status, error.problem);
+        return 1;
+      }
+      const reason =
+        error.status === 404 && !error.problem
+          ? "This service does not offer live previews. Check for API 0.12.2 or later."
+          : error.message;
+      writeJson(stderr, {
+        error: "preview_unavailable",
+        detail: inferredOrigin
+          ? reason + " " + applicationProjectLine(inferredOrigin)
+          : reason,
+        status: error.status,
+        response: error.problem,
+      });
+      return 1;
+    }
+    if (
+      error instanceof PreviewError ||
+      error instanceof FirstDraftNetworkError ||
+      error instanceof FirstDraftProtocolError
+    ) {
+      writeJson(stderr, {
+        error:
+          error instanceof FirstDraftProtocolError
+            ? "invalid_server_response"
+            : "preview_unavailable",
+        detail: error.message,
+        ...(error instanceof PreviewError ? {} : { status: error.status }),
+      });
+      return 1;
+    }
+    throw error;
+  }
 }
 
 /** @param {ServiceCommandOptions} options */
