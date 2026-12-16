@@ -84,6 +84,68 @@ export async function startProject({
   return reserve(state.project_id, origin, fetchFunction);
 }
 
+/**
+ * @param {{cwd: string, apiUrl?: string, fetchFunction: typeof fetch, requestId?: string, browserCode?: string}} options
+ */
+export async function reviewInBrowser({
+  cwd,
+  apiUrl,
+  fetchFunction,
+  requestId,
+  browserCode,
+}) {
+  const state = readPlanState({ cwd });
+  const origin = resolveApiUrl(apiUrl, state.api_url);
+  const project_id = state.project_id;
+  const endpoint = requestId
+    ? serviceEndpoint(SERVICE_ROUTES.confirmProjectReview, origin, {
+        project_id,
+        request_id: requestId,
+      })
+    : serviceEndpoint(SERVICE_ROUTES.startProjectReview, origin, {
+        project_id,
+      });
+  const response = await sendRequest(fetchFunction, endpoint, {
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(requestId ? { browser_code: browserCode } : {}),
+    redirect: "error",
+    signal: AbortSignal.timeout(30000),
+  });
+  const body = await readResponseBody(response);
+  if (response.status !== (requestId ? 200 : 201)) {
+    const { status } = response;
+    const code = isProblemBody(response, body)
+      ? problemProjection(body).code
+      : null;
+    const recognized =
+      (status === 401 && code === "authentication_required") ||
+      (status === 403 && code === "agreement_required") ||
+      (status === 404 && code === "project_not_found") ||
+      (status === 409 && code === "review_session_unavailable");
+    throw new ScreenError(
+      "Could not pair this browser. Start a fresh request in the same Project or share its ordinary link.",
+      status,
+      recognized ? { status, code } : undefined,
+    );
+  }
+  if (
+    responseMediaType(response) !== "application/json" ||
+    body?.project_id !== project_id ||
+    !isUuidV7(body.request_id) ||
+    (requestId && body.request_id !== requestId) ||
+    body.confirmed !== Boolean(requestId)
+  )
+    throw new ScreenError("Unexpected browser review response.");
+
+  const request_id = body.request_id;
+  if (requestId) return { project_id, request_id, confirmed: true };
+  const url = new URL(
+    `/projects/${project_id}/review-sessions/${request_id}`,
+    origin,
+  ).href;
+  return { project_id, request_id, confirmed: false, url };
+}
+
 /** @param {string} project_id @param {string} origin @param {typeof fetch} fetchFunction */
 async function reserve(project_id, origin, fetchFunction) {
   const response = await sendRequest(

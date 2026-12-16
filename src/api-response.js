@@ -28,6 +28,14 @@ export class FirstDraftProtocolError extends Error {
  */
 export const SERVICE_ROUTES = {
   startProject: { method: "PUT", path: "/v1/projects/{project_id}" },
+  startProjectReview: {
+    method: "POST",
+    path: "/v1/projects/{project_id}/review-sessions",
+  },
+  confirmProjectReview: {
+    method: "POST",
+    path: "/v1/projects/{project_id}/review-sessions/{request_id}/confirm",
+  },
   readProject: {
     method: "GET",
     path: "/v1/projects/{project_id}",

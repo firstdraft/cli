@@ -19,6 +19,15 @@ const SAVED_STAGING_TOKEN = "fd_canary-saved-staging-token";
 const SAVED_CUSTOM_TOKEN = "fd_canary-saved-custom-token";
 const REMOTE_COMMANDS = [
   ["project", "start"],
+  ["project", "browser"],
+  [
+    "project",
+    "browser",
+    "--confirm",
+    PROJECT_ID,
+    "--browser-code",
+    "a".repeat(64),
+  ],
   ["revision", "publish"],
   ["revision", "fetch", "--revision", PROJECT_ID, "--output", "review-copy"],
   ["plan", "fetch", "--output", "plan-copy.json"],

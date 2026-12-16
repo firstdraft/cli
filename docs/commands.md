@@ -18,6 +18,7 @@ inspection, resolution, deferral, and owner questions. It requires API contract 
 | `firstdraft start`                    | Yes     | Check versions, login, and reports before other work                        |
 | `firstdraft project start`            | Yes     | Create or reopen the owner’s Project before a Plan                          |
 | `firstdraft project status`           | Yes     | Read the latest publication, Head, Analysis summary and theme               |
+| `firstdraft project browser`          | Yes     | Pair an in-app browser for read-only Project review                         |
 | `firstdraft revision fetch`           | Yes     | Restore one published Revision into a new folder                            |
 | `firstdraft revision publish`         | Yes     | Publish the Plan with optional Screens and Decisions                        |
 | `firstdraft plan init`                | No      | Create an empty local Foundation Plan and Project identity                  |
@@ -101,6 +102,24 @@ For a board, confirm that `project.revision.has_screens` is true and that the Re
 [Review the exact Revision and Analysis](#compile-the-current-plan) with the owner. The CLI checks the local
 Plan, receipt and every selected source before starting. Find the editable sources under `.firstdraft/design/screens/` in either output. A retained download of a screen-linked Compilation uses its per-revision local receipt and requires restoration of that revision’s Plan and source files. Complete
 the Rails integration and exercise the selected flows as part of the app's own implementation.
+
+### Review inside an in-app browser
+
+Share the ordinary Project or pinned Revision URL. Use the following flow only for a hosted review in
+the owner's in-app browser when it needs access. Keep the same planning directory and service origin.
+
+1. Run `firstdraft project browser`. Open the returned `url` in that browser. Keep its `request_id`.
+   The URL grants no access. A browser already signed in can go straight to the Project.
+2. For a signed-out browser, verify the exact origin and path returned by this command. Read the browser code
+   only from that First Draft pairing page. Never use a code from chat, a Screen, or a different tab.
+3. Run `firstdraft project browser --confirm <request-id> --browser-code <code>` once with the original
+   request ID and the displayed code. When `confirmed` is true, choose **Open project** in that tab.
+   Complete both steps within two minutes of starting the request. Return to the exact review URL.
+   Keep pairing details out of chat.
+
+The browser can read that Project and its revisions for up to an hour. **End review** closes access early.
+Revoking the CLI token also ends access. Account pages and changes require regular sign-in. If pairing is
+unavailable, share the ordinary URL and leave sign-in to the owner.
 
 ### Fetch a published review
 
@@ -325,6 +344,7 @@ Beyond the header, a command sends only what it needs:
 | `start`                                       | An account read, and nothing without a token                                                                                                                                                                                        |
 | `project start`                               | The reserved Project ID in the request path                                                                                                                                                                                         |
 | `project status`                              | Project ID                                                                                                                                                                                                                          |
+| `project browser`                             | Project ID, then the request ID and the browser's public code when confirming                                                                                                                                                       |
 | `revision fetch`                              | Project ID and requested Revision ID                                                                                                                                                                                                |
 | `revision publish`                            | Project ID, theme read on a pinned origin, Revision ID, previous Revision and Head preconditions, Plan text. `--screens` adds declared HTML, assets and board metadata. `--decisions` adds Decisions. Retries send the staged body. |
 | `plan check`                                  | Project ID and exact local Plan bytes                                                                                                                                                                                               |
@@ -1183,6 +1203,8 @@ timeout. Each request takes its method and path from one
 | ------ | ------------------------------------------------------------------------------------------ | --------------------------------------------- |
 | `PUT`  | `/v1/projects/{project_id}`                                                                | Start or reopen an owned Project              |
 | `GET`  | `/v1/projects/{project_id}`                                                                | Inspect Project and selected theme            |
+| `POST` | `/v1/projects/{project_id}/review-sessions`                                                | Start a browser review request                |
+| `POST` | `/v1/projects/{project_id}/review-sessions/{request_id}/confirm`                           | Confirm the browser for a request             |
 | `GET`  | `/v1/projects/{project_id}/revisions/{revision_id}/source`                                 | Fetch pinned Revision sources                 |
 | `PUT`  | `/v1/projects/{project_id}/revisions/{revision_id}`                                        | Publish a Revision                            |
 | `POST` | `/v1/projects/{project_id}/foundation-plan/check`                                          | Check Plan privately                          |
@@ -1208,7 +1230,8 @@ timeout. Each request takes its method and path from one
 | `POST` | `/oauth/device_authorization`                                                              | Start a device-flow login                     |
 | `POST` | `/oauth/revoke`                                                                            | Revoke a saved token                          |
 
-`project start` reserves or reopens a Project. `project status` reads the Project. `revision publish` sends
+`project start` reserves or reopens a Project. `project status` reads the Project. `project browser` starts
+a read-only browser request and `project browser --confirm` confirms it. `revision publish` sends
 one conditional Revision PUT. A fresh upload with Screens first reserves the Project if needed and reads its
 theme. `revision fetch` reads a pinned source and `revision setup` reads setup, with `?review=` when pinned.
 `plan fetch` reads Plan bytes, selecting a digest with `?sha256=`. `plan migrate` posts only with `--apply`.
@@ -1231,7 +1254,9 @@ The Revision PUT uses `application/vnd.firstdraft.revision+json`, a `previous_re
 `FirstDraft-Revision`, `FirstDraft-Analysis-Run` and `FirstDraft-Request-Id`. The cancel `POST` sends no precondition header. The resolution, deferral, and owner-question `POST`s send
 a JSON body and no precondition header.
 
-The `/v1` routes require API contract `0.12.0` or a later patch on the same minor line. `API_CONTRACT_RANGE` in `src/service-client.js` declares that range,
+The CLI accepts API contract `0.12.0` or a later patch on the same minor line. Only `project browser` needs
+API contract `0.12.1` or later on that line. With API contract `0.12.0`, use the ordinary review URL.
+`API_CONTRACT_RANGE` in `src/service-client.js` declares the CLI range,
 `release/compatibility.json` declares it for the Service's release compatibility check, and
 `test/release-compatibility.test.js` keeps the two equal. The CLI reads `FirstDraft-API-Contract` on every response
 and stops at a Service outside the range, as [update line and refusals](#update-line-and-refusals) describes: with
