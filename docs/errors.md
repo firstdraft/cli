@@ -23,7 +23,11 @@ remain human-readable text on standard error with exit 2. Unexpected programming
 If the service does not advertise live screen files, update it to API 0.12.0 or a later patch on that API line. The CLI
 stops before uploading a new board. A pending publication replays its saved request.
 
-`project_failed` describes a Project start or status problem. Run `project start` in the same directory after an interrupted reservation, including one started by `revision publish --screens`.
+`project_failed` describes a Project start, status or browser pairing problem. Run `project start` in the same directory after an interrupted reservation, including one started by `revision publish --screens`.
+If the browser request expired or you lost its confirmation, start a fresh request in the same directory.
+Pairing errors omit service-provided messages. Use the HTTP status and recognized error code when present.
+For an older service, a different signed-in account or a pending agreement, use the ordinary Project link
+and leave sign-in and agreement to the owner.
 `plan_check_failed` leaves the draft and publication base intact. For a 422, inspect `response.diagnostics`,
 correct the local Plan and check again. A check cannot replace the published Analysis for approval.
 `revision_failed` covers publication and fetch. `screen_review_failed` covers a local Screen handoff at Compile
@@ -422,7 +426,7 @@ again. First Draft refuses to resolve an item that is still resolved, with `main
 
 | Commands                                                   | `error`                                                                                            | Exit | Meaning                                                                                                                      |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---: | ---------------------------------------------------------------------------------------------------------------------------- |
-| `project start`, `project status`                          | `project_failed`                                                                                   |    1 | Check the Project ID and origin. Retry in the same folder.                                                                   |
+| `project start`, `project status`, `project browser`       | `project_failed`                                                                                   |    1 | Check the Project ID and origin. Retry in the same folder.                                                                   |
 | `plan check`                                               | `plan_check_failed`                                                                                |    1 | Inspect the private check diagnostics and correct the draft.                                                                 |
 | `revision publish`, `revision fetch`                       | `revision_failed`                                                                                  |    1 | Preserve the working files and [recover](#screen-review-recovery).                                                           |
 | Reviewed source handoff                                    | `screen_review_failed`                                                                             |    1 | Repair the Project, publication or source handoff ([recovery](#screen-review-recovery)).                                     |

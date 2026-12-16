@@ -104,6 +104,7 @@ import {
 } from "./commands/maintain.js";
 import {
   startProject,
+  reviewInBrowser,
   publishRevision,
   ScreenError,
 } from "./commands/revision-publish.js";
@@ -5261,6 +5262,8 @@ async function runPublicationCommand({
             "Usage: firstdraft project start [--staging]\nCreate or reopen this directory's hosted Project before drafting its Plan.\n",
           status:
             "Usage: firstdraft project status [--staging]\nInspect the Project without changing this folder's publication base.\n",
+          browser:
+            "Usage: firstdraft project browser [--confirm <request-id> --browser-code <code>] [--staging]\nPair an in-app browser for read-only review of this Project. Confirm only the code from the newly opened First Draft page.\n",
         }
       : group === "plan"
         ? {
@@ -5286,6 +5289,7 @@ async function runPublicationCommand({
   const help = helpText[subcommand];
   const fetch = subcommand === "fetch";
   const publish = subcommand === "publish";
+  const browser = group === "project" && subcommand === "browser";
   const parsed = parseArguments(() =>
     parseArgs({
       args: argv.slice(2),
@@ -5295,6 +5299,9 @@ async function runPublicationCommand({
         revision: { type: "string" },
         screens: { type: "boolean" },
         decisions: { type: "boolean" },
+        ...(browser
+          ? { confirm: { type: "string" }, "browser-code": { type: "string" } }
+          : {}),
         output: { type: "string" },
         after: { type: "string" },
         head: { type: "string" },
@@ -5307,6 +5314,11 @@ async function runPublicationCommand({
   if (
     !parsed ||
     repeatedValueOption(parsed.tokens) ||
+    ((parsed.values.confirm !== undefined ||
+      parsed.values["browser-code"] !== undefined) &&
+      (!isUuidV7(parsed.values.confirm) ||
+        typeof parsed.values["browser-code"] !== "string" ||
+        !/^[a-f0-9]{64}$/.test(parsed.values["browser-code"]))) ||
     (!publish && (parsed.values.screens || parsed.values.decisions)) ||
     (!fetch &&
       (parsed.values.revision !== undefined ||
@@ -5360,6 +5372,12 @@ async function runPublicationCommand({
     /** @type {Promise<unknown>} */
     let request;
     if (subcommand === "start") request = startProject(options);
+    else if (browser)
+      request = reviewInBrowser({
+        ...options,
+        requestId: parsed.values.confirm,
+        browserCode: parsed.values["browser-code"],
+      });
     else if (subcommand === "status") request = projectStatus(options);
     else if (subcommand === "check") request = checkPlan(options);
     else if (fetch)
@@ -5380,7 +5398,7 @@ async function runPublicationCommand({
     writeJson(stdout, result);
     return 0;
   } catch (error) {
-    const stop = writeServiceStop(stderr, error);
+    const stop = writeServiceStop(stderr, error, { serviceText: !browser });
     if (stop !== null) return stop;
     if (error instanceof ApiAuthenticationRequiredError) {
       writeAuthenticationRequired(stderr);

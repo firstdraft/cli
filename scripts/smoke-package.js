@@ -135,6 +135,7 @@ try {
   for (const args of [
     ["project", "start"],
     ["project", "status"],
+    ["project", "browser"],
     ["plan", "check"],
     ["revision", "publish"],
     ["revision", "fetch"],

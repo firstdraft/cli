@@ -9,6 +9,12 @@ carry no release status. The `v<version>` tag and npm show whether a version is 
 Entries start with the first version prepared after this file was added, and earlier versions have none. The
 repository's [tags](https://github.com/firstdraft/cli/tags) identify the source of each published version.
 
+## 0.14.1
+
+- Use `project browser` when the owner's in-app browser needs read-only access to the current Project.
+  Pair only the First Draft page opened for this request. The CLI keeps its API token. Older services
+  still support the ordinary Project link and sign-in.
+
 ## 0.14.0
 
 - Use `revision publish` for every Project. This replaces `plan push` and `screens publish`. Include `--screens`
