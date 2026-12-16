@@ -101,6 +101,23 @@ If a fresh application clone returns `404 project_not_found`, check the origin s
 state and steps.
 Stop the walkthrough and report the mismatch. Retrying the unchanged response cannot repair it.
 
+## Preview recovery
+
+`preview_unavailable` can follow an earlier successful receipt if a running preview loses a process.
+Check the last JSON on standard error. A registration timeout can be retried in the same workspace.
+A missing route requires API contract `0.12.2` or a later patch on that line. `preview_disabled` requires an enabled
+account. For `preview_source_mismatch` restore the original GapSet and use `--compilation` with the
+original ID if necessary. A build without a reviewed Revision cannot be previewed. Never guess
+between Compilations. For `preview_retired` run `preview stop`
+with the owner login before requesting a fresh link. If a pending registration was retired before you got
+a receipt, the CLI clears that pending request. Run `firstdraft preview` again.
+
+Check the original runtime, local database, app log, built assets and outbound network. Use the
+[same command](commands.md#share-a-live-preview) after fixing the cause. A paused VM may leave an
+unavailable page, even while someone is using the app. Preserve unsaved edits. Check whether an
+interrupted submission reached the database before submitting again. Never reset a database to resume.
+A failed stop leaves the saved grant available for retry. Without a confirmed stop, do not claim retirement.
+
 ## Environment and credential errors
 
 `invalid_configuration` stops before a request when `--staging` conflicts with `FIRSTDRAFT_API_URL` or a Project's
@@ -426,6 +443,8 @@ again. First Draft refuses to resolve an item that is still resolved, with `main
 
 | Commands                                                   | `error`                                                                                            | Exit | Meaning                                                                                                                      |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---: | ---------------------------------------------------------------------------------------------------------------------------- |
+| `preview`, `preview stop`                                  | `local_input_unreadable`, `project_not_pushed`                                                     |    1 | Check the original app root, GapSet and Project state.                                                                       |
+| `preview`, `preview stop`                                  | `preview_unavailable`                                                                              |    1 | Check the account, original Compile and workspace. See [preview recovery](#preview-recovery).                                |
 | `project start`, `project status`, `project browser`       | `project_failed`                                                                                   |    1 | Check the Project ID and origin. Retry in the same folder.                                                                   |
 | `plan check`                                               | `plan_check_failed`                                                                                |    1 | Inspect the private check diagnostics and correct the draft.                                                                 |
 | `revision publish`, `revision fetch`                       | `revision_failed`                                                                                  |    1 | Preserve the working files and [recover](#screen-review-recovery).                                                           |

@@ -9,6 +9,13 @@ carry no release status. The `v<version>` tag and npm show whether a version is 
 Entries start with the first version prepared after this file was added, and earlier versions have none. The
 repository's [tags](https://github.com/firstdraft/cli/tags) identify the source of each published version.
 
+## 0.14.2
+
+- `firstdraft preview` starts or resumes a shareable development app in an enabled Linux workspace.
+  `firstdraft preview stop` retires the link. Both require API 0.12.2 or a later patch on that minor line.
+  Existing commands keep their supported service range. Use sample data because anyone with the link
+  can interact with the app.
+
 ## 0.14.1
 
 - Use `project browser` when the owner's in-app browser needs read-only access to the current Project.

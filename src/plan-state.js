@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   unlinkSync,
   mkdirSync,
@@ -89,6 +89,21 @@ const APPLICATION_GAP_SET = path.join(".firstdraft", "gaps.json");
 const MAX_GAP_SET_BYTES = 32 * 1024 * 1024;
 const GAP_SET_FORMAT_PREFIX = "firstdraft.foundation-gaps/";
 
+/** @param {string} cwd @param {string} projectId */
+export function originalGapSetDigest(cwd, projectId) {
+  assertLocalDirectory(path.join(cwd, ".firstdraft"), DEFAULT_FILE_SYSTEM);
+  const source = readLocalFile(
+    path.join(cwd, APPLICATION_GAP_SET),
+    MAX_GAP_SET_BYTES,
+  );
+  if (decodeGapSetProjectId(source) !== projectId) {
+    throw new PlanStateLocalError(
+      "The application does not belong to the pinned Project.",
+    );
+  }
+  return createHash("sha256").update(source).digest("hex");
+}
+
 /**
  * The Project as readPinnedProject reads it, or, where there is no Project
  * state but the application's own .firstdraft/gaps.json names a Project, as
@@ -132,6 +147,11 @@ export function readPinnedOrApplicationProject({
  */
 function readGapSetProjectId(filePath, fileSystem) {
   const source = readLocalFile(filePath, MAX_GAP_SET_BYTES, fileSystem);
+  return decodeGapSetProjectId(source);
+}
+
+/** @param {Buffer} source */
+function decodeGapSetProjectId(source) {
   /** @type {unknown} */
   let document;
   try {

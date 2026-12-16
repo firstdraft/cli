@@ -133,6 +133,7 @@ try {
   });
 
   for (const args of [
+    ["preview"],
     ["project", "start"],
     ["project", "status"],
     ["project", "browser"],

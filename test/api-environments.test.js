@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { run } from "../src/cli.js";
+import { previewState } from "../src/preview-state.js";
 
 const PRODUCTION = "https://firstdraft.com";
 const STAGING = "https://staging.firstdraft.com";
@@ -18,6 +19,7 @@ const SAVED_PRODUCTION_TOKEN = "fd_canary-saved-production-token";
 const SAVED_STAGING_TOKEN = "fd_canary-saved-staging-token";
 const SAVED_CUSTOM_TOKEN = "fd_canary-saved-custom-token";
 const REMOTE_COMMANDS = [
+  ...(process.getuid ? [["preview"], ["preview", "stop"]] : []),
   ["project", "start"],
   ["project", "browser"],
   [
@@ -457,6 +459,18 @@ function projectDirectory(context, origin, command = []) {
         : {}),
     })}\n`,
   );
+  if (command.includes("preview") || !command.length) {
+    writeFileSync(
+      path.join(cwd, ".firstdraft", "gaps.json"),
+      JSON.stringify({
+        format: "firstdraft.foundation-gaps/2",
+        project: { id: PROJECT_ID },
+      }),
+    );
+    context.after(() =>
+      rmSync(cwd + "-config", { recursive: true, force: true }),
+    );
+  }
   return cwd;
 }
 
@@ -464,13 +478,35 @@ function projectDirectory(context, origin, command = []) {
 async function invoke(argv, options = {}) {
   let stdout = "";
   let stderr = "";
+  const env = options.env ?? { XDG_CONFIG_HOME: options.cwd + "-config" };
+  if (argv.includes("preview") && argv.includes("stop") && options.cwd) {
+    const cwd = options.cwd;
+    const credentials = { env };
+    for (const apiUrl of [PRODUCTION, STAGING, CUSTOM]) {
+      previewState({ cwd, projectId: PROJECT_ID, apiUrl, credentials }).write({
+        proof: "f".repeat(64),
+        grant: {
+          id: PROJECT_ID,
+          compilation_id: COMPILATION_ID,
+          expires: Math.ceil(Date.now() / 1000) + 600,
+        },
+      });
+    }
+  }
   const status = await run({
     argv,
     stdout: { write: (text) => (stdout += text) },
     stderr: { write: (text) => (stderr += text) },
     apiToken: PRODUCTION_TOKEN,
     stagingApiToken: STAGING_TOKEN,
-    env: { XDG_CONFIG_HOME: "/nonexistent/firstdraft-test-config" },
+    previewRuntime: {
+      digest: () => "fixture",
+      acquire: async () => () => {},
+      run: async () => assert.fail("Unexpected launcher"),
+    },
+    env: argv.includes("preview")
+      ? env
+      : { XDG_CONFIG_HOME: "/nonexistent/firstdraft-test-config" },
     fetchFunction: async () => assert.fail("No network request was expected"),
     ...options,
   });

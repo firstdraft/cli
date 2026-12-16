@@ -72,6 +72,17 @@ export const SERVICE_ROUTES = {
     method: "GET",
     path: "/v1/projects/{project_id}/setup",
   },
+  registerPreview: {
+    method: "POST",
+    path: "/v1/projects/{project_id}/previews",
+  },
+  stopPreview: {
+    method: "POST",
+    path: "/v1/projects/{project_id}/previews/{id}/stop",
+  },
+  // Use the fixed tunnel host without a First Draft account token.
+  downloadConnector: { method: "GET", path: "/clients/{sha256}/frpc" },
+  previewConnection: { method: "GET", path: "/ready/{name}" },
   startCompilation: {
     method: "POST",
     path: "/v1/projects/{project_id}/compilations",
@@ -183,9 +194,9 @@ export async function sendRequest(fetchFunction, endpoint, request) {
   }
 }
 
-/** @param {Response} response @param {number} [maximumBytes] */
-export async function readResponseBody(response, maximumBytes) {
-  const bytes = await readResponseBytes(response, maximumBytes);
+/** @param {Response} response @param {number} [maximumBytes] @param {AbortSignal} [signal] */
+export async function readResponseBody(response, maximumBytes, signal) {
+  const bytes = await readResponseBytes(response, maximumBytes, signal);
 
   let text;
   try {
@@ -319,10 +330,12 @@ export function isDiagnostic(value) {
 /**
  * @param {Response} response
  * @param {number} [maximumBytes]
+ * @param {AbortSignal} [signal]
  */
 export async function readResponseBytes(
   response,
   maximumBytes = MAX_RESPONSE_BYTES,
+  signal,
 ) {
   const declaredLength = response.headers.get("content-length");
   if (
@@ -342,6 +355,10 @@ export async function readResponseBytes(
   if (response.body === null) return Buffer.alloc(0);
 
   const reader = response.body.getReader();
+  // On Node 22 aborting fetch alone can leave a locked body reader pending.
+  const cancel = () => void reader.cancel().catch(() => undefined);
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener("abort", cancel, { once: true });
   const chunks = [];
   let byteLength = 0;
 
@@ -368,7 +385,10 @@ export async function readResponseBytes(
       cause: error,
       status: response.status,
     });
+  } finally {
+    signal?.removeEventListener("abort", cancel);
   }
+  signal?.throwIfAborted();
 
   return Buffer.concat(chunks, byteLength);
 }
