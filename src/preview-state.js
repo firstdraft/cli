@@ -42,7 +42,7 @@ export function acquire(name) {
   });
 }
 
-/** @typedef {{proof:string, grant?:{id:string, compilation_id:string, expires:number}}} State */
+/** @typedef {{proof:string, grant?:{id:string, compilation_id:string}, stopping?:true}} State */
 
 /** @param {string} file @returns {State|undefined} */
 function load(file) {
@@ -62,10 +62,9 @@ function load(file) {
   if (
     typeof data?.proof !== "string" ||
     !/^[0-9a-f]{64}$/.test(data.proof) ||
+    (data.stopping !== undefined && (data.stopping !== true || !data.grant)) ||
     (data.grant !== undefined &&
-      (!isUuidV7(data.grant?.id) ||
-        !isUuidV7(data.grant.compilation_id) ||
-        !Number.isSafeInteger(data.grant.expires)))
+      (!isUuidV7(data.grant?.id) || !isUuidV7(data.grant.compilation_id)))
   ) {
     throw new PreviewError(
       "The saved preview is unreadable. Check this workspace's First Draft configuration.",
@@ -74,11 +73,11 @@ function load(file) {
   return data;
 }
 
-/** @param {string} file @param {State} value */
-function save(file, value) {
+/** @param {string} file @param {State|string} value */
+function stage(file, value) {
   const temp = file + "." + randomBytes(8).toString("hex");
   writeFileSync(temp, JSON.stringify(value), { flag: "wx", mode: 0o600 });
-  renameSync(temp, file);
+  return temp;
 }
 
 /** @param {{cwd:string,apiUrl:string,projectId:string,credentials?:import("./credentials.js").CredentialStore}} options */
@@ -87,6 +86,7 @@ export function previewState({ cwd, apiUrl, projectId, credentials }) {
   const directory = join(dirname(credentialsPath(credentials)), "previews");
   const key = sha256(JSON.stringify([apiUrl, projectId, app]));
   const file = join(directory, key + ".json");
+  const owner = join(directory, key + ".local");
   const failure =
     "Keep preview state in a private First Draft configuration directory outside the app.";
   /** @template T @param {() => T} action @returns {T} */
@@ -115,9 +115,35 @@ export function previewState({ cwd, apiUrl, projectId, credentials }) {
   return {
     key,
     directory,
+    /** @param {string} socket @param {()=>void} [ready] */
+    publishLocal(socket, ready) {
+      // Replacing this file retires the previous Rails process.
+      const temp = local(() => {
+        const current = lstatSync(owner, { throwIfNoEntry: false });
+        if (current && !current.isFile()) throw new PreviewError(failure);
+        return stage(owner, socket);
+      });
+      try {
+        ready?.();
+        local(() => renameSync(temp, owner));
+      } catch (error) {
+        local(() => rmSync(temp, { force: true }));
+        throw error;
+      }
+    },
+    /** @param {string} socket */
+    ownsLocal: (socket) =>
+      local(() => {
+        const stat = lstatSync(owner, { throwIfNoEntry: false });
+        return (
+          stat?.isFile() &&
+          stat.size < 256 &&
+          readFileSync(owner, "utf8") === JSON.stringify(socket)
+        );
+      }),
     read: () => local(() => load(file)),
     /** @param {State} value */
-    write: (value) => local(() => save(file, value)),
+    write: (value) => local(() => renameSync(stage(file, value), file)),
     clear: () => local(() => rmSync(file, { force: true })),
   };
 }

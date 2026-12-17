@@ -6,7 +6,7 @@ This page owns handled-error interpretation, retry safety, and recovery guidance
 ## Handled output contract
 
 Every handled subcommand failure ends with exactly one JSON object on standard error. Any network command may first
-write one [update or stop line](commands.md#update-line-and-refusals), and `compile` may first write progress lines;
+write one [update or stop line](commands.md#update-line-and-refusals), and `compile` and `preview` may write progress lines;
 both begin with the exact `First Draft: ` prefix, so machine consumers can remove only those lines and parse the
 remaining JSON document. `login` may first write its human-readable authorization instructions; its JSON object
 starts on the line after them. `report` and `note` print what they send on standard output before sending it, so
@@ -103,7 +103,7 @@ Stop the walkthrough and report the mismatch. Retrying the unchanged response ca
 
 ## Preview recovery
 
-`preview_unavailable` can follow an earlier successful receipt if a running preview loses a process.
+`preview_unavailable` can follow an earlier successful receipt if Rails exits.
 Check the last JSON on standard error. A registration timeout can be retried in the same workspace.
 A missing route requires API contract `0.12.2` or a later patch on that line. `preview_disabled` requires an enabled
 account. For `preview_source_mismatch` restore the original GapSet and use `--compilation` with the
@@ -113,10 +113,27 @@ with the owner login before requesting a fresh link. If a pending registration w
 a receipt, the CLI clears that pending request. Run `firstdraft preview` again.
 
 Check the original runtime, local database, app log, built assets and outbound network. Use the
-[same command](commands.md#share-a-live-preview) after fixing the cause. A paused VM may leave an
+[same command](commands.md#run-a-live-preview) after fixing the cause. A paused VM may leave an
 unavailable page, even while someone is using the app. Preserve unsaved edits. Check whether an
 interrupted submission reached the database before submitting again. Never reset a database to resume.
-A failed stop leaves the saved grant available for retry. Without a confirmed stop, do not claim retirement.
+
+A new login for the same account can retire a saved link but cannot resume it. If the workspace was lost,
+the owner can revoke the original login on `/api-tokens`. This affects every task using that login.
+Run `firstdraft preview stop` in the original workspace even if signed out. If it fails:
+
+- `local_disconnected: true` means the connector is gone from this workspace. Unless the message confirms
+  retirement, restore the owner login or service and retry Stop. If First Draft retired the link but the
+  CLI could not clear the saved Stop, fix the configuration directory permissions and retry Stop.
+- With `local_disconnected: false`, end the original preview task too. The connector could still be running
+  even if the message confirms the service retired the link.
+- A service version or rate limit refusal can report the local outcome in a preceding `First Draft:` line.
+  Without a local result, check the folder, Project and CLI configuration. End the original task if needed.
+
+If startup reports the preview was stopped, check the concurrent Stop's result. A later preview may
+already be running. Repeating a successful Stop could retire that new link.
+
+An unconfirmed Stop blocks resuming that link. Retry Stop in place before requesting another preview.
+An offline page alone cannot prove retirement. After a confirmed Stop, the next launch gets a fresh link.
 
 ## Environment and credential errors
 

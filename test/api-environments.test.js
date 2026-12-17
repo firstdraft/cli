@@ -246,6 +246,17 @@ test("staging rejects a conflicting URL or pinned origin before any request", as
       assert.equal(result.status, 2);
       assert.equal(errorEnvelope(result.stderr).error, "invalid_configuration");
       assert.doesNotMatch(result.stderr, /canary|token/);
+      if (command[0] === "preview" && command[1] === "stop") {
+        const { cwd } = options;
+        const saved = previewState({
+          cwd,
+          projectId: PROJECT_ID,
+          apiUrl: STAGING,
+          credentials: { env: { XDG_CONFIG_HOME: cwd + "-config" } },
+        }).read();
+        assert.equal(saved?.grant?.id, PROJECT_ID);
+        assert.equal(saved?.stopping, undefined);
+      }
       if (options.apiUrl)
         assert.match(
           result.stderr,
@@ -383,6 +394,9 @@ test("a saved login never authenticates a different origin", async (context) => 
       assert.equal(result.status, 1);
       assert.deepEqual(errorEnvelope(result.stderr), {
         error: "authentication_required",
+        ...(argv[0] === "preview" && argv[1] === "stop"
+          ? { local_disconnected: true }
+          : {}),
         detail:
           "First Draft authentication is required. Run 'firstdraft login' for the same environment, or set FIRSTDRAFT_API_TOKEN for production or custom origins, or FIRSTDRAFT_STAGING_API_TOKEN for staging.",
       });
@@ -488,7 +502,6 @@ async function invoke(argv, options = {}) {
         grant: {
           id: PROJECT_ID,
           compilation_id: COMPILATION_ID,
-          expires: Math.ceil(Date.now() / 1000) + 600,
         },
       });
     }

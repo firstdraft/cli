@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { run } from "../src/cli.js";
 import {
   appEnvironment,
@@ -37,7 +38,6 @@ const compilation = "01900000-0000-7000-8000-000000008002";
 const id = "01900000-0000-7000-8000-000000008003";
 const origin = "https://firstdraft.com";
 const route = origin + "/v1/projects/" + project + "/previews";
-const expires = Math.floor(Date.now() / 1000) + 1800;
 const gaps =
   JSON.stringify({
     format: "firstdraft.foundation-gaps/2",
@@ -114,15 +114,14 @@ async function invoke(args, options = {}) {
 }
 
 /** @param {RequestInit|undefined} init */
-function reply(init) {
+function reply(init, grantId = id) {
   const { fingerprint } = JSON.parse(String(init?.body));
   return {
-    id,
+    id: grantId,
     host:
       "p-" +
-      sha256("preview:" + id + ":" + fingerprint).slice(0, 32) +
+      sha256("preview:" + grantId + ":" + fingerprint).slice(0, 32) +
       ".firstdraft.build",
-    expires,
     compilation_id: compilation,
   };
 }
@@ -139,6 +138,8 @@ test("help explains access and lifetime, no arbitrary local command, port or hos
     const result = await invoke(args);
     assert.equal(result.status, 0);
     assert.match(result.stdout, /Anyone with the link/);
+    assert.match(result.stdout, /no time limit/);
+    assert.doesNotMatch(result.stdout, /expir/i);
     assert.match(result.stdout, /firstdraft preview stop/);
   }
   for (const args of [
@@ -191,13 +192,17 @@ test(
       project_id: project,
       compilation_id: compilation,
       preview_url: "https://" + response.host,
-      expires_at: new Date(expires * 1000).toISOString(),
     });
+    assert.deepEqual(saved.grant, { id, compilation_id: compilation });
+    const later = Date.now() + 2 * 86400000;
+    t.mock.method(Date, "now", () => later);
     const again = await invoke([], { cwd, fetchFunction });
     assert.deepEqual(again, first);
+    assert.deepEqual(store.read(), saved);
     assert.deepEqual(JSON.parse(bodies[2] ?? ""), {
       ...request,
       compilation_id: compilation,
+      preview_id: id,
     });
     assert(!JSON.stringify(first).includes(saved.proof));
     assert(!JSON.stringify(first).includes(token));
@@ -209,14 +214,16 @@ test(
 );
 
 test(
-  "resume pins the deadline, stop is authenticated and a new launch gets a different host",
+  "resume pins the grant, stop is authenticated and a new launch gets a different host",
   privateStore,
   async (t) => {
     const cwd = app(t, true);
     const store = state(cwd);
     /** @type {typeof fetch} */
     const success = async (_, init) => {
-      assert.equal(JSON.parse(String(init?.body)).compilation_id, compilation);
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.compilation_id, compilation);
+      assert(!Object.hasOwn(body, "preview_id"));
       return Response.json(reply(init));
     };
     const first = await invoke(["--compilation", compilation], {
@@ -231,15 +238,26 @@ test(
     const changed = await invoke([], {
       cwd,
       fetchFunction: async (_, init) =>
-        Response.json({ ...reply(init), expires: expires + 30 }),
+        Response.json(reply(init, "01900000-0000-7000-8000-000000008004")),
     });
     assert.equal(JSON.parse(changed.stderr).error, "invalid_server_response");
+    const retired = await invoke([], {
+      cwd,
+      fetchFunction: async (_, init) => {
+        assert.equal(JSON.parse(String(init?.body)).preview_id, id);
+        return refusal(409, "preview_retired");
+      },
+    });
+    assert.equal(retired.status, 1);
+    assert.equal(retired.stdout, "");
+    assert.match(JSON.parse(retired.stderr).detail, /firstdraft preview stop/);
+    assert.deepEqual(store.read(), saved);
     const refused = await invoke(["stop"], {
       cwd,
       fetchFunction: async () => refusal(401, "authentication_required"),
     });
     assert.equal(JSON.parse(refused.stderr).error, "authentication_required");
-    assert.deepEqual(store.read(), saved);
+    assert.deepEqual(store.read(), { ...saved, stopping: true });
     const stop = await invoke(["stop"], {
       cwd,
       fetchFunction: async (input, init) => {
@@ -323,7 +341,6 @@ test(
         Response.json({
           id,
           compilation_id: compilation,
-          expires,
           host: "example.test",
         }),
         "invalid_server_response",
@@ -398,6 +415,7 @@ test("the client uses one local socket and never sends service credentials to th
     /integrity/,
   );
   const config = clientConfig("/tmp/socket", host);
+  assert.equal(config.loginFailExit, false);
   assert.equal(config.transport.protocol, "wss");
   assert.equal(config.transport.tls.useSystemCa, true);
   assert.deepEqual(config.proxies, [
@@ -553,48 +571,246 @@ test(
   },
 );
 
-test("a brief outage is recoverable but a disconnected publisher cannot retry indefinitely", async () => {
-  const codes = [503, 503, 204, 503, 503, 503];
-  let checks = 0;
-  await assert.rejects(
-    watchRoute(
-      "p-" + "a".repeat(32) + ".firstdraft.build",
-      async () => new Response(null, { status: codes[checks++] }),
-      new AbortController().signal,
-      async () => true,
-      async (ms) => {
+test("a prolonged outage is diagnostic and the connector can recover on its own", async () => {
+  const codes = [204, 503, 503, 503, 503, 503, 204];
+  const stop = new AbortController();
+  /** @type {string[]} */
+  const messages = [];
+  const watch = watchRoute(
+    "p-" + "a".repeat(32) + ".firstdraft.build",
+    async () => new Response(null, { status: codes.shift() }),
+    stop.signal,
+    (message) => messages.push(message),
+    {
+      pause: async (ms) => {
         assert.equal(ms, 20000);
+        if (!codes.length) stop.abort();
       },
-    ),
-    /connection ended/,
+    },
   );
-  assert.equal(checks, 6);
+  await assert.rejects(watch, { name: "AbortError" });
+  assert.equal(messages.length, 2);
+  assert.match(messages[0] ?? "", /unavailable/);
+  assert.match(messages[1] ?? "", /responding again/);
 });
 
-test("pending local edits interrupt a run of route failures without ending the preview", async () => {
-  let checks = 0;
-  await assert.rejects(
-    watchRoute(
+test("an exit during a readiness request reaches the launcher", async () => {
+  for (const reason of [
+    "app",
+    new DOMException("Connector exited", "AbortError"),
+  ]) {
+    const controller = new AbortController();
+    const watch = watchRoute(
       "p-" + "a".repeat(32) + ".firstdraft.build",
-      async () => new Response(null, { status: 503 }),
-      new AbortController().signal,
-      async () => ++checks <= 2 || checks > 6,
-      async () => {},
-    ),
-    /connection ended/,
-  );
-  assert.equal(checks, 9);
+      async (_url, options) => {
+        controller.abort(reason);
+        assert(options?.signal?.aborted);
+        throw new DOMException("Request cancelled", "AbortError");
+      },
+      controller.signal,
+      () => assert.fail("an exit is not an outage"),
+      { pause: async () => {} },
+    );
+    await assert.rejects(watch, (error) => error === reason);
+  }
 });
 
 test(
-  "stop requires confirmation even after the local deadline and honors a confirmed final reply",
+  "a missing login cuts the local tunnel, blocks resume and allows a later authenticated Stop",
+  privateStore,
+  async (t) => {
+    const cwd = app(t);
+    const store = state(cwd);
+    const saved = {
+      proof: "d".repeat(64),
+      grant: { id, compilation_id: compilation },
+    };
+    store.write(saved);
+    let attempts = 0;
+    const result = await invoke(["stop"], {
+      cwd,
+      apiToken: "",
+      previewRuntime: {
+        ...runtime,
+        acquire: async (key) => {
+          if (key === id) {
+            assert.equal(store.read()?.stopping, true);
+            if (!attempts++) return null;
+          }
+          return () => {};
+        },
+      },
+    });
+    assert.equal(result.status, 1);
+    assert.equal(attempts, 2);
+    assert.equal(JSON.parse(result.stderr).error, "authentication_required");
+    assert.equal(JSON.parse(result.stderr).local_disconnected, true);
+    assert.deepEqual(store.read(), { ...saved, stopping: true });
+    const repeat = await invoke([], { cwd });
+    assert.equal(repeat.status, 1);
+    assert.match(JSON.parse(repeat.stderr).detail, /preview stop/);
+    const retry = await invoke(["stop"], {
+      cwd,
+      fetchFunction: async (input) => {
+        assert.equal(String(input), route + "/" + id + "/stop");
+        return Response.json({ id, stopped: true });
+      },
+    });
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.equal(store.read(), undefined);
+  },
+);
+
+test(
+  "Stop preempts a pending resume and a late receipt cannot re-open it",
+  privateStore,
+  async (t) => {
+    const cwd = app(t);
+    const store = state(cwd);
+    store.write({
+      proof: "d".repeat(64),
+      grant: { id, compilation_id: compilation },
+    });
+    const locks = new Set();
+    const previewRuntime = {
+      ...runtime,
+      /** @param {string} name */
+      acquire: async (name) => {
+        if (locks.has(name)) return null;
+        locks.add(name);
+        return () => {
+          assert(locks.delete(name));
+        };
+      },
+      run: async () => assert.fail("late launch"),
+    };
+    const resume = await invoke([], {
+      cwd,
+      previewRuntime,
+      fetchFunction: async (_, init) => {
+        const stop = await invoke(["stop"], {
+          cwd,
+          previewRuntime,
+          fetchFunction: async () => Response.json({ id, stopped: true }),
+        });
+        assert.equal(stop.status, 0, stop.stderr);
+        return Response.json(reply(init));
+      },
+    });
+    assert.equal(resume.status, 1);
+    assert.equal(resume.stdout, "");
+    assert.match(JSON.parse(resume.stderr).detail, /stopped/);
+    assert.equal(locks.size, 0);
+    assert.equal(store.read(), undefined);
+  },
+);
+
+test(
+  "a late refusal after Stop must not recommend stopping a newer preview",
+  privateStore,
+  async (t) => {
+    const cwd = app(t);
+    const store = state(cwd);
+    store.write({
+      proof: "d".repeat(64),
+      grant: { id, compilation_id: compilation },
+    });
+    const next = {
+      proof: "e".repeat(64),
+      grant: {
+        id: "01900000-0000-7000-8000-000000008004",
+        compilation_id: compilation,
+      },
+    };
+    const resume = await invoke([], {
+      cwd,
+      fetchFunction: async () => {
+        const stop = await invoke(["stop"], {
+          cwd,
+          fetchFunction: async () => Response.json({ id, stopped: true }),
+        });
+        assert.equal(stop.status, 0, stop.stderr);
+        store.write(next);
+        return refusal(409, "preview_retired");
+      },
+    });
+    assert.equal(resume.status, 1);
+    assert.equal(resume.stdout, "");
+    assert.match(JSON.parse(resume.stderr).detail, /stopped during startup/);
+    assert.deepEqual(store.read(), next);
+  },
+);
+
+test(
+  "a lost Stop reply can only retry retirement of the same link",
+  privateStore,
+  async (t) => {
+    const cwd = app(t);
+    const store = state(cwd);
+    store.write({
+      proof: "e".repeat(64),
+      grant: { id, compilation_id: compilation },
+    });
+    let requests = 0;
+    const result = await invoke(["stop"], {
+      cwd,
+      fetchFunction: async (input) => {
+        assert.equal(store.read()?.stopping, true);
+        assert.equal(String(input), route + "/" + id + "/stop");
+        requests++;
+        throw new TypeError("lost receipt");
+      },
+    });
+    assert.equal(requests, 2);
+    assert.equal(result.status, 1);
+    assert.equal(JSON.parse(result.stderr).local_disconnected, true);
+    assert.equal(result.stdout, "");
+    assert.equal(store.read()?.stopping, true);
+    assert.equal((await invoke([], { cwd })).status, 1);
+  },
+);
+
+test(
+  "remote retirement alone cannot confirm local disconnection",
+  privateStore,
+  async (t) => {
+    const cwd = app(t);
+    const store = state(cwd);
+    store.write({
+      proof: "e".repeat(64),
+      grant: { id, compilation_id: compilation },
+    });
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const result = await invoke(["stop"], {
+      cwd,
+      previewRuntime: {
+        ...runtime,
+        acquire: async (name) => {
+          if (name !== id) return () => {};
+          now += 5100;
+          return null;
+        },
+      },
+      fetchFunction: async () => Response.json({ id, stopped: true }),
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.equal(JSON.parse(result.stderr).local_disconnected, false);
+    assert.match(JSON.parse(result.stderr).detail, /retired the link/);
+    assert.equal(store.read()?.stopping, true);
+  },
+);
+
+test(
+  "stop requires confirmation and honors a confirmed final reply",
   privateStore,
   async (t) => {
     const cwd = app(t);
     const store = state(cwd);
     const saved = {
       proof: "f".repeat(64),
-      grant: { id, compilation_id: compilation, expires: 1 },
+      grant: { id, compilation_id: compilation },
     };
     store.write(saved);
     const failure = await invoke(["stop"], {
@@ -602,7 +818,7 @@ test(
       fetchFunction: async () => Response.json({ id, stopped: false }),
     });
     assert.equal(failure.status, 1);
-    assert.deepEqual(store.read(), saved);
+    assert.deepEqual(store.read(), { ...saved, stopping: true });
     const result = await invoke(["stop"], {
       cwd,
       fetchFunction: async () =>
@@ -620,6 +836,32 @@ test(
     assert.equal(JSON.parse(result.stdout).stopped, true);
     assert.match(result.stderr, /This command finished/);
     assert.equal(store.read(), undefined);
+  },
+);
+
+test(
+  "a cleanup failure still reports confirmed remote retirement",
+  privateStore,
+  async (t) => {
+    const cwd = app(t);
+    const store = state(cwd);
+    store.write({
+      proof: "f".repeat(64),
+      grant: { id, compilation_id: compilation },
+    });
+    const result = await invoke(["stop"], {
+      cwd,
+      fetchFunction: async () => {
+        const file = join(store.directory, store.key + ".json");
+        rmSync(file);
+        mkdirSync(file);
+        return Response.json({ id, stopped: true });
+      },
+    });
+    assert.equal(result.status, 1);
+    const error = JSON.parse(result.stderr);
+    assert.equal(error.local_disconnected, true);
+    assert.match(error.detail, /retired the link.*permissions/);
   },
 );
 
@@ -661,7 +903,7 @@ test(
 );
 
 test(
-  "expiry while waiting for the connector cannot yield a successful launch",
+  "Stop while waiting for the connector cannot yield a successful launch",
   { skip: process.platform !== "linux", timeout: 5000 },
   async (t) => {
     const cwd = app(t);
@@ -670,7 +912,6 @@ test(
     const grant = {
       id,
       compilation_id: compilation,
-      expires: Math.floor(Date.now() / 1000) + 1,
     };
     const host = "p-" + "a".repeat(32) + ".firstdraft.build";
     store.write({ proof, grant });
@@ -688,17 +929,17 @@ test(
             project_id: project,
             compilation_id: compilation,
             preview_url: "https://" + host,
-            expires_at: new Date(grant.expires * 1000).toISOString(),
           },
         },
         network: async (_, init) =>
           new Promise((_, reject) => {
+            store.write({ proof, grant, stopping: true });
             init?.signal?.addEventListener("abort", () =>
               reject(new DOMException("aborted", "AbortError")),
             );
           }),
       }),
-      /expired during startup/,
+      /stopped during startup/,
     );
     const release = await acquire(id);
     assert(release);
@@ -706,73 +947,371 @@ test(
   },
 );
 
-test(
-  "a Linux launch waits for its own socket and releases both processes on stop",
-  { skip: process.platform !== "linux", timeout: 12000 },
-  async (t) => {
-    const cwd = app(t);
-    const store = state(cwd);
-    const proof = "3".repeat(64);
-    const host = "p-" + "b".repeat(32) + ".firstdraft.build";
-    const grant = { id, compilation_id: compilation, expires };
-    store.write({ proof, grant });
-    const originalPath = process.env.PATH;
-    const previous = process.env.FIRSTDRAFT_PREVIEW_RUNTIME;
-    process.env.PATH = cwd + ":" + originalPath;
-    delete process.env.FIRSTDRAFT_PREVIEW_RUNTIME;
-    t.after(() => {
-      process.env.PATH = originalPath;
-      if (previous !== undefined)
-        process.env.FIRSTDRAFT_PREVIEW_RUNTIME = previous;
-    });
-    writeFileSync(
-      join(cwd, "bundle"),
-      `#!/usr/bin/env node
+const linux = { skip: process.platform !== "linux", timeout: 12000 };
+
+/** @param {import("node:test").TestContext} t */
+function launcherFixture(t, exitEarly = false) {
+  const cwd = app(t);
+  const store = state(cwd);
+  const proof = "3".repeat(64);
+  const host = "p-" + "b".repeat(32) + ".firstdraft.build";
+  const grant = { id, compilation_id: compilation };
+  store.write({ proof, grant });
+  const originalPath = process.env.PATH;
+  const previous = process.env.FIRSTDRAFT_PREVIEW_RUNTIME;
+  process.env.PATH = cwd + ":" + originalPath;
+  delete process.env.FIRSTDRAFT_PREVIEW_RUNTIME;
+  t.after(() => {
+    process.env.PATH = originalPath;
+    if (previous !== undefined)
+      process.env.FIRSTDRAFT_PREVIEW_RUNTIME = previous;
+  });
+  writeFileSync(
+    join(cwd, "bundle"),
+    `#!/usr/bin/env node
 const {writeFileSync}=require("node:fs");
 const bind=process.argv[process.argv.indexOf("-b")+1].slice("unix://".length);
 writeFileSync("test-app.pid",String(process.pid));
+writeFileSync("test-app.socket",bind);
 require("node:http").createServer((req,res)=>{
   if(req.url!=="/ready"||req.headers.host!==process.env.FIRSTDRAFT_PREVIEW_HOST||req.headers["x-forwarded-proto"]!=="https")process.exit(2);
   res.end("ready");
 }).listen(bind);
 `,
-      { mode: 0o700 },
-    );
-    const executable = `#!/usr/bin/env node
+    { mode: 0o700 },
+  );
+  const executable = exitEarly
+    ? "#!/bin/sh\nexit 1\n"
+    : `#!/usr/bin/env node
 const fs=require("node:fs");
 const config=JSON.parse(fs.readFileSync("frpc.json","utf8"));
 if (!fs.statSync(config.proxies[0].plugin.unixPath).isSocket())process.exit(2);
 fs.writeFileSync(${JSON.stringify(join(cwd, "test-client.pid"))},String(process.pid));
 setInterval(()=>{},1000);
 `;
-    let printed = 0;
-    await runLivePreview({
-      cwd,
-      state: store,
-      digest: sha256(executable),
-      registration: {
-        ...grant,
-        host,
-        proof,
-        receipt: {
-          project_id: project,
-          compilation_id: compilation,
-          preview_url: "https://" + host,
-          expires_at: new Date(expires * 1000).toISOString(),
+  const running = new AbortController();
+  /** @type {Parameters<typeof runLivePreview>[0]} */
+  const options = {
+    cwd,
+    state: store,
+    digest: sha256(executable),
+    registration: {
+      ...grant,
+      host,
+      proof,
+      receipt: {
+        project_id: project,
+        compilation_id: compilation,
+        preview_url: "https://" + host,
+      },
+    },
+    network: async (url) => {
+      if (String(url).includes("/clients/")) return new Response(executable);
+      return new Response(null, {
+        status: readdirSync(cwd).includes("test-client.pid") ? 204 : 503,
+      });
+    },
+    ready: () => running.abort(),
+  };
+  /** @param {"client" | "app"} kind */
+  const pid = (kind) =>
+    Number(readFileSync(join(cwd, "test-" + kind + ".pid"), "utf8"));
+  async function launch() {
+    const launcher = runLivePreview(options);
+    await Promise.race([
+      once(running.signal, "abort"),
+      launcher.then(() => assert.fail("no receipt")),
+    ]);
+    const socket = readFileSync(join(cwd, "test-app.socket"), "utf8");
+    return { launcher, socket };
+  }
+  return { store, cwd, host, options, launch, pid };
+}
+
+test(
+  "a connector that exits before launch reports how to check network access",
+  linux,
+  async (t) => {
+    const { options, pid } = launcherFixture(t, true);
+    await assert.rejects(runLivePreview(options), /HTTPS and WebSocket access/);
+    assert.throws(() => process.kill(pid("app"), 0), { code: "ESRCH" });
+  },
+);
+
+test(
+  "an invalid ownership path prevents a successful receipt",
+  privateStore,
+  (t) => {
+    const store = state(app(t));
+    mkdirSync(join(store.directory, store.key + ".local"));
+    let printed = false;
+    assert.throws(
+      () =>
+        store.publishLocal("new socket", () => {
+          printed = true;
+        }),
+      PreviewError,
+    );
+    assert.equal(printed, false);
+  },
+);
+
+test(
+  "a failed receipt cleans up only the new launcher and preserves the previous Rails app",
+  linux,
+  async (t) => {
+    const { options, pid, store, cwd, launch, host } = launcherFixture(t);
+    const offline = new AbortController();
+    options.notify = () => offline.abort();
+    const { launcher, socket } = await launch();
+    const saved = store.read();
+    assert(saved);
+    try {
+      store.clear();
+      await once(offline.signal, "abort");
+      rmSync(join(cwd, "test-client.pid"));
+      store.write(saved);
+      await assert.rejects(
+        runLivePreview({
+          ...options,
+          ready() {
+            throw new Error("closed output");
+          },
+        }),
+        /Could not start the preview/,
+      );
+      for (const kind of /** @type {const} */ (["app", "client"])) {
+        assert.throws(() => process.kill(pid(kind), 0), { code: "ESRCH" });
+      }
+      assert(store.ownsLocal(socket));
+      assert(await appReady(socket, host, AbortSignal.timeout(2000)));
+    } finally {
+      store.clear();
+      store.publishLocal("replacement");
+      await launcher;
+    }
+  },
+);
+
+test(
+  "a second Start cannot issue a receipt while the original task is still probing",
+  linux,
+  async (t) => {
+    const { options, cwd, store, launch } = launcherFixture(t);
+    const probing = new AbortController();
+    let allow = false;
+    const download = options.network;
+    assert(download);
+    options.network = async (url) => {
+      if (String(url).includes("/clients/")) return download(url);
+      if (readdirSync(cwd).includes("test-client.pid")) probing.abort();
+      return new Response(null, { status: allow ? 204 : 503 });
+    };
+    const pending = launch();
+    await once(probing.signal, "abort");
+    let announced = false;
+    const duplicate = {
+      ...options,
+      ready() {
+        announced = true;
+      },
+      network: async () => new Response(null, { status: 204 }),
+    };
+    await assert.rejects(runLivePreview(duplicate), /already starting/);
+    assert.equal(announced, false);
+    allow = true;
+    const { launcher, socket } = await pending;
+    try {
+      await runLivePreview(duplicate);
+      assert(announced);
+      store.clear();
+      await delay(500);
+      assert(
+        await appReady(
+          socket,
+          options.registration.host,
+          AbortSignal.timeout(2000),
+        ),
+      );
+    } finally {
+      store.publishLocal("replacement");
+      await launcher;
+    }
+  },
+);
+
+test(
+  "a failed connector download during recovery leaves the local app running",
+  linux,
+  async (t) => {
+    const { options, launch, store, pid, host } = launcherFixture(t);
+    const offline = new AbortController();
+    const download = options.network;
+    assert(download);
+    let unavailable = false;
+    options.network = async (url) =>
+      unavailable && String(url).includes("/clients/")
+        ? new Response(null, { status: 503 })
+        : download(url);
+    options.notify = (message) => {
+      if (message.includes("Rails is still running")) offline.abort();
+    };
+    const { launcher, socket } = await launch();
+    const puma = pid("app");
+    try {
+      unavailable = true;
+      rmSync(join(store.directory, "frpc-" + options.digest));
+      process.kill(pid("client"), "SIGKILL");
+      const signal = AbortSignal.timeout(4000);
+      await Promise.race([once(offline.signal, "abort", { signal }), launcher]);
+      assert(offline.signal.aborted);
+      assert(await appReady(socket, host, signal));
+      assert.equal(pid("app"), puma);
+    } finally {
+      store.clear();
+      store.publishLocal("replacement");
+      await launcher;
+    }
+  },
+);
+
+test(
+  "the task replaces a crashed connector once on the same Rails socket",
+  linux,
+  async (t) => {
+    const { options, pid, launch, store } = launcherFixture(t);
+    const offline = new AbortController();
+    options.notify = (message) => {
+      if (message.includes("Rails is still running")) offline.abort();
+    };
+    const { launcher, socket } = await launch();
+    const first = pid("client"),
+      puma = pid("app");
+    const saved = store.read();
+    try {
+      process.kill(first, "SIGKILL");
+      const timeout = AbortSignal.timeout(4000);
+      while (!pid("client") || pid("client") === first)
+        await delay(20, undefined, { signal: timeout });
+      assert.deepEqual(store.read(), saved);
+      assert.equal(pid("app"), puma);
+      assert(await appReady(socket, options.registration.host, timeout));
+      process.kill(pid("client"), "SIGKILL");
+      if (!offline.signal.aborted)
+        await once(offline.signal, "abort", { signal: timeout });
+      assert(await appReady(socket, options.registration.host, timeout));
+      assert.equal(pid("app"), puma);
+    } finally {
+      store.clear();
+      store.publishLocal("replacement");
+      await launcher;
+    }
+  },
+);
+
+test(
+  "a replacement that never connects gives up within the startup window and leaves Rails running",
+  linux,
+  async (t) => {
+    const { options, launch, store, pid } = launcherFixture(t);
+    let now = 0;
+    t.mock.method(Date, "now", () => now);
+    let recovering = false;
+    const local = new AbortController();
+    const network = options.network;
+    assert(network);
+    options.network = async (url, init) => {
+      if (!recovering) return network(url, init);
+      now += 46000;
+      return new Response(null, { status: 503 });
+    };
+    options.notify = (message) => {
+      if (message.includes("Rails is still running")) local.abort();
+    };
+    const { launcher, socket } = await launch();
+    const puma = pid("app");
+    try {
+      recovering = true;
+      process.kill(pid("client"), "SIGKILL");
+      const timeout = AbortSignal.timeout(5000);
+      await once(local.signal, "abort", { signal: timeout });
+      assert.equal(pid("app"), puma);
+      assert(await appReady(socket, options.registration.host, timeout));
+      assert.throws(() => process.kill(pid("client"), 0), { code: "ESRCH" });
+    } finally {
+      store.clear();
+      store.publishLocal("replacement");
+      await launcher;
+    }
+  },
+);
+
+test(
+  "elapsed time leaves the original connector and Rails server running",
+  linux,
+  async (t) => {
+    const { options, pid, launch, store } = launcherFixture(t);
+    const { launcher, socket } = await launch();
+    try {
+      const connector = pid("client");
+      const later = Date.now() + 2 * 86400000;
+      t.mock.method(Date, "now", () => later);
+      await delay(600);
+      assert.equal(pid("client"), connector);
+      assert(process.kill(connector, 0));
+      assert(
+        await appReady(
+          socket,
+          options.registration.host,
+          AbortSignal.timeout(2000),
+        ),
+      );
+    } finally {
+      store.clear();
+      store.publishLocal("replacement");
+      await launcher;
+    }
+  },
+);
+
+test(
+  "a Linux Stop closes the connector before the request and keeps Rails alive through a failed retirement",
+  linux,
+  async (t) => {
+    const { cwd, store, host, launch, pid } = launcherFixture(t);
+    const { launcher, socket } = await launch();
+    const client = pid("client");
+    try {
+      const stopped = await invoke(["stop"], {
+        cwd,
+        previewRuntime: { ...runtime, acquire },
+        fetchFunction: async () => {
+          assert.throws(() => process.kill(client, 0), { code: "ESRCH" });
+          return new Response(null, { status: 503 });
         },
-      },
-      network: async (url) => {
-        if (String(url).includes("/clients/")) return new Response(executable);
-        return new Response(null, {
-          status: readdirSync(cwd).includes("test-client.pid") ? 204 : 503,
-        });
-      },
-      ready: () => {
-        printed++;
-        store.clear();
-      },
-    });
-    assert.equal(printed, 1);
+      });
+      assert.equal(stopped.status, 1);
+      assert.equal(JSON.parse(stopped.stderr).local_disconnected, true);
+      assert.equal(store.read()?.stopping, true);
+      assert.equal(
+        await appReady(socket, host, AbortSignal.timeout(2000)),
+        true,
+      );
+      const retired = await invoke(["stop"], {
+        cwd,
+        previewRuntime: { ...runtime, acquire },
+        fetchFunction: async () => Response.json({ id, stopped: true }),
+      });
+      assert.equal(retired.status, 0, retired.stderr);
+      assert.equal(store.read(), undefined);
+      assert.equal(
+        await appReady(socket, host, AbortSignal.timeout(2000)),
+        true,
+      );
+    } finally {
+      store.publishLocal("replacement");
+      await launcher;
+    }
     for (const name of ["test-app.pid", "test-client.pid"]) {
       const pid = Number(readFileSync(join(cwd, name), "utf8"));
       assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });

@@ -24,7 +24,7 @@ Commands:
   maintain     List, inspect, and act on a deployed application's items
   note         Send a note about a problem with First Draft
   plan         Work with Foundation Plans
-  preview      Share or resume the app from a Linux coding workspace
+  preview      Start or resume a live preview in a Linux coding workspace
   project      Start or inspect a hosted Project
   report       Send a progress or failure report to First Draft
   revision     Publish, inspect, fetch, or read setup for a Revision

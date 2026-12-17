@@ -18,8 +18,8 @@ inspection, resolution, deferral, and owner questions. It requires API contract 
 | `firstdraft start`                    | Yes     | Check versions, login, and reports before other work                        |
 | `firstdraft project start`            | Yes     | Create or reopen the owner’s Project before a Plan                          |
 | `firstdraft project status`           | Yes     | Read the latest publication, Head, Analysis summary and theme               |
-| `firstdraft preview`                  | Yes     | Start or resume a shareable development app                                 |
-| `firstdraft preview stop`             | Yes     | Retire this workspace's preview link                                        |
+| `firstdraft preview`                  | Yes     | Start or resume a live development preview                                  |
+| `firstdraft preview stop`             | Yes     | Close the tunnel and retire this workspace's link                           |
 | `firstdraft project browser`          | Yes     | Pair an in-app browser for read-only Project review                         |
 | `firstdraft revision fetch`           | Yes     | Restore one published Revision into a new folder                            |
 | `firstdraft revision publish`         | Yes     | Publish the Plan with optional Screens and Decisions                        |
@@ -326,7 +326,7 @@ that stable CLI error.
 The CLI sends nothing on its own: no telemetry, no background request, and no separate update check. A command sends
 only its own requests, listed under [Service endpoints](#service-endpoints); `plan init`, `generate`, and `--help`
 make none. The service receives the selected token except on OAuth requests. Only service requests carry
-this header. [Preview traffic](#share-a-live-preview) uses a separate hostname and credential.
+this header. [Preview traffic](#run-a-live-preview) uses a separate hostname and credential.
 
 ```text
 FirstDraft-Client: cli/<version>; plugin/<version>; agent/<name>; os/<platform>
@@ -346,7 +346,7 @@ Beyond the header, a command sends only what it needs:
 | `start`                                       | An account read, and nothing without a token                                                                                                                                                                                        |
 | `project start`                               | The reserved Project ID in the request path                                                                                                                                                                                         |
 | `project status`                              | Project ID                                                                                                                                                                                                                          |
-| `preview`                                     | Project ID, fingerprint of the publisher proof, original GapSet digest and known Compilation ID. The tunnel receives the proof and serves visitor traffic.                                                                          |
+| `preview`                                     | Project ID, publisher proof fingerprint, original GapSet digest, known Compilation ID and saved preview ID on resume. The tunnel receives the proof and serves visitor traffic.                                                     |
 | `preview stop`                                | Project ID and preview grant ID                                                                                                                                                                                                     |
 | `project browser`                             | Project ID, then the request ID and the browser's public code when confirming                                                                                                                                                       |
 | `revision fetch`                              | Project ID and requested Revision ID                                                                                                                                                                                                |
@@ -857,7 +857,7 @@ record stays as it was, and one `First Draft:` line on standard error names the 
 and notes. Only a report, or a note about generated code, that names no Compilation reads the record; one that is not
 exactly this shape stops it with `local_input_unreadable`.
 
-## Share a live preview
+## Run a live preview
 
 ```sh
 firstdraft preview [--compilation <uuid>] [--staging]
@@ -878,21 +878,41 @@ helper for the original socket. Otherwise start PostgreSQL yourself. Preview nev
 resets, seeds or stops the database.
 
 Start `firstdraft preview` as a background task in your coding environment. The command stays in the
-foreground. On success it prints one JSON object with `project_id`, `compilation_id`, `preview_url` and
-`expires_at`. Share `preview_url`. Check a real page and interaction separately. The link lasts at most
-one hour. Repeating the command while healthy returns the same receipt and exits. If the workspace sleeps
-or the command exits, run it again in the same app folder with the original login and configuration.
-When the saved files and database survive, the same unexpired link can return. A fresh workspace or an
-expired grant needs a new link. Check for an interrupted save before resubmitting a form.
+foreground. On success it prints one JSON object with `project_id`, `compilation_id` and `preview_url`.
+Give the owner `preview_url`. Anyone with that link can use it in another browser and see later edits.
+The app’s own sign-in rules still apply. Check a real page and interaction separately.
 
-Ctrl+C pauses serving. `firstdraft preview stop` retires the saved link, including while serving is paused.
-It prints `project_id` and `stopped: true` on confirmation. Allow time for the connector to disconnect.
-A new start gets a new URL.
+The link has no time limit. Repeating the command while healthy returns the same receipt and exits.
+If the workspace sleeps or the task ends, the app can go offline. Run the command again in the same app
+folder with the original login, private CLI configuration and database to resume the link. A fresh workspace
+without the saved preview needs a new link. Check for an interrupted save before resubmitting a form.
+
+To end the preview, run **`firstdraft preview stop`** in the same folder, Linux workspace and CLI
+configuration. The commands coordinate through local sockets in the same network namespace. Stop
+records the request and tries to disconnect this workspace’s connector. It requests retirement even
+if it can’t confirm the connector has stopped. It prints `project_id` and `stopped: true` when both
+are confirmed. Existing connections can take time to close. If the login or service is unavailable,
+[retry Stop](errors.md#preview-recovery). Closing a tab does nothing to the tunnel.
+
+After a successful launch, Stop leaves Rails running on its private Unix socket in the original
+task. The task prints the socket path on standard error. For a local check, use that socket and the hostname
+from the receipt. Keep both out of the app and version control. For example, with `socket` and `host` set:
+
+```sh
+curl --unix-socket "$socket" -H "Host: $host" -H "X-Forwarded-Proto: https" http://localhost/ready
+```
+
+A new preview after Stop gets a new URL. Rails restricts requests and WebSockets to its original
+host, so a new launcher starts Rails for the new host. Once the route works, it replaces the previous local
+server. Keep the original database. **Ctrl+C** in the original task shuts down its server and any attached
+connector. It leaves an active grant resumable. Use Stop to retire the link, even if the task has ended.
 
 The registration uses the Project and original `.firstdraft/gaps.json` digest. A fresh clone uses the
 origin selected as for login. The build must have a reviewed Revision. When several Compilations
 have identical GapSets, pass `--compilation` with the original ID from the Compile or download receipt.
-The planning folder's latest download can belong to another output. A resume keeps the saved Compilation.
+The planning folder's latest download can belong to another output. A resume sends the saved preview ID
+and Compilation ID. It can only reopen that link. If the first response was lost, the CLI retries with
+the original proof fingerprint and leaves the preview ID out of the request.
 The private proof and receipt live in `firstdraft/previews` beside the CLI credentials, outside the repo.
 Keep this configuration private. The app and connector receive no CLI token through their environment.
 
@@ -905,10 +925,12 @@ their own isolated gateway and DNS. When the workspace requires its HTTPS proxy,
 with [Node's proxy support](https://nodejs.org/api/cli.html#node_use_env_proxy1) enabled
 (`NODE_USE_ENV_PROXY=1` on Node 24).
 The CLI checks Rails `/ready` locally and allows 45 seconds for the gateway to reach it before printing
-the link. If an earlier launcher is shutting down, a new launch can take over. The CLI rechecks
-the route every 20 seconds. Three consecutive failures while the app is ready locally stop the app
-and connector. Local interruptions, such as a pending migration, reset that count.
-An interruption leaves the grant resumable until stopped or expired. Allow outbound
+the link. During startup frpc can retry its connection while the previous task finishes disconnecting.
+A failed startup cleans up its own processes. Once running, the CLI checks the route every 20 seconds
+and reports changes on standard error. A failed check leaves Rails running and lets frpc reconnect.
+If the connector exits, the task tries one replacement on the same Rails socket with the same startup
+window. If the replacement fails, use `firstdraft preview` to start a new task. Stop interrupts either attempt.
+The original login must remain authorized to resume. Allow outbound
 HTTPS to the service and HTTPS/WSS to the tunnel hostname. This trial uses one gateway per service
 environment. A staging or custom server needs its own matching gateway configuration.
 
@@ -955,7 +977,7 @@ Rails setup, preview, and tests, and `report` and `note`, from the generated app
 the CLI finds the archived Project and failure frames are relative to the application. A successful download
 [records](#record-the-compilation-whose-code-was-written) the Compilation it wrote, as `compile` does. Retain the archive when further First Draft
 authoring is useful. Compile leaves setup, preview and tests to the caller. The separate
-[preview command](#share-a-live-preview) can run the prepared development server.
+[preview command](#run-a-live-preview) can run the prepared development server.
 Compiling a later Plan revision does not overwrite an already adopted root: choose a new absent output and
 deliberately reconcile it with application work.
 

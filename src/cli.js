@@ -35,6 +35,7 @@ import {
 import {
   ApiAuthenticationRequiredError,
   STAGING_API_URL,
+  assertStagingSelection,
   authenticateApiCommand,
   environmentTokenFor,
   environmentTokenVariable,
@@ -143,6 +144,7 @@ import {
   noteBody,
 } from "./commands/note.js";
 import {
+  disconnectPreview,
   registerPreview,
   stopPreview,
   PreviewRegistrationError,
@@ -200,7 +202,7 @@ Commands:
   maintain     List, inspect, and act on a deployed application's items
   note         Send a note about a problem with First Draft
   plan         Work with Foundation Plans
-  preview      Share or resume the app from a Linux coding workspace
+  preview      Start or resume a live preview in a Linux coding workspace
   project      Start or inspect a hosted Project
   report       Send a progress or failure report to First Draft
   revision     Publish, inspect, fetch, or read setup for a Revision
@@ -220,8 +222,11 @@ Usage:
 
 Anyone with the link can use this development app. Use only sample data
 and a trusted Linux workspace. Keep the command running in the background.
-Run it again here to resume the same link before it expires. Ctrl+C pauses
-the preview. Use 'firstdraft preview stop' to retire the link.
+The link has no time limit. Run the command again in this workspace
+with the original authorized login to resume the same link.
+Anyone who kept it can see later changes while the preview is online.
+'firstdraft preview stop' disconnects the tunnel and retires the link.
+Rails keeps running locally. Ctrl+C ends the task, including Rails.
 
 Options:
       --compilation <uuid>  Identify the original Compilation when needed
@@ -3287,48 +3292,57 @@ async function runPreview(options) {
     return 0;
   }
   let inferredOrigin;
+  let local;
   try {
-    const project = authenticatePinnedProject(
-      { ...options, staging: options.staging || parsed.values.staging },
-      { fromApplication: true },
-    );
-    if (!project) {
-      writeAuthenticationRequired(stderr);
-      return 1;
-    }
+    const stopping = parsed.positionals[0] === "stop";
+    const selected = {
+      ...options,
+      staging: options.staging || parsed.values.staging,
+    };
+    assertStagingSelection(selected.apiUrl, selected.staging ?? false);
+    const project = locatePinnedProject(selected, { fromApplication: true });
     if (project.fromApplication) inferredOrigin = project.apiUrl;
     const runtime = options.previewRuntime ?? {
       digest: connectorDigest,
       run: runLivePreview,
       acquire,
     };
-    const stopping = parsed.positionals[0] === "stop";
     const digest = stopping ? "" : runtime.digest();
     const state = previewState({
       ...project,
       credentials: options.credentials,
     });
-    const unlock = await runtime.acquire(state.key);
+    let unlock = await runtime.acquire(state.key);
     if (!unlock)
       throw new PreviewError(
         "Another preview request is in progress. Retry in a moment.",
       );
-    const request = {
-      ...project,
-      state,
-      compilationId: parsed.values.compilation,
-      createRequestSignal: options.createRequestSignal,
-      throwIfStopped: service.throwIfStopped,
-    };
     let registration;
     try {
-      if (stopping) {
-        writeJson(stdout, await service.settle(stopPreview(request)));
+      if (stopping) local = await disconnectPreview(state, runtime.acquire);
+      const authentication = projectAuthentication(selected);
+      if (!authentication?.hasTokenFor(project.apiUrl))
+        throw new ApiAuthenticationRequiredError();
+      const request = {
+        ...project,
+        fetchFunction: authentication.fetchFunction,
+        state,
+        compilationId: parsed.values.compilation,
+        createRequestSignal: options.createRequestSignal,
+        throwIfStopped: service.throwIfStopped,
+      };
+      if (local) {
+        writeJson(stdout, await service.settle(stopPreview(request, local)));
         return 0;
       }
-      registration = await service.settle(registerPreview(request));
+      registration = await service.settle(
+        registerPreview(request, () => {
+          unlock?.();
+          unlock = null;
+        }),
+      );
     } finally {
-      unlock();
+      unlock?.();
     }
     const receipt = registration.receipt;
     await runtime.run({
@@ -3337,9 +3351,34 @@ async function runPreview(options) {
       cwd: project.cwd,
       digest,
       ready: () => writeJson(stdout, receipt),
+      notify: (message) => stderr.write("First Draft: " + message + "\n"),
     });
     return 0;
   } catch (error) {
+    const outcome = local ? { local_disconnected: local.disconnected } : {};
+    if (
+      local &&
+      (error instanceof ApiAuthenticationRequiredError ||
+        (error instanceof PreviewRegistrationError &&
+          isAuthenticationProblem(error.status, error.problem)))
+    ) {
+      writeJson(stderr, {
+        error: "authentication_required",
+        detail: AUTHENTICATION_REQUIRED_DETAIL,
+        ...outcome,
+        ...(error instanceof PreviewRegistrationError
+          ? { status: error.status, response: error.problem }
+          : {}),
+      });
+      return 1;
+    }
+    if (local && error instanceof ServiceStopError) {
+      stderr.write(
+        local.disconnected
+          ? "First Draft: Local tunnel closed. Link retirement is unconfirmed.\n"
+          : "First Draft: Could not confirm local disconnection or link retirement.\n",
+      );
+    }
     const status = writePinnedProjectError(stderr, error);
     if (status !== null) return status;
     if (error instanceof PreviewRegistrationError) {
@@ -3350,8 +3389,11 @@ async function runPreview(options) {
       const reason =
         error.status === 404 && !error.problem
           ? "This service does not offer live previews. Check for API 0.12.2 or later."
-          : error.message;
+          : local
+            ? "First Draft could not confirm retirement. Retry 'firstdraft preview stop'."
+            : error.message;
       writeJson(stderr, {
+        ...outcome,
         error: "preview_unavailable",
         detail: inferredOrigin
           ? reason + " " + applicationProjectLine(inferredOrigin)
@@ -3367,6 +3409,7 @@ async function runPreview(options) {
       error instanceof FirstDraftProtocolError
     ) {
       writeJson(stderr, {
+        ...outcome,
         error:
           error instanceof FirstDraftProtocolError
             ? "invalid_server_response"
@@ -4942,30 +4985,34 @@ function recordedCompilation(stateDirectory) {
  * @param {ServiceCommandOptions} options
  * @param {{fromApplication?: boolean, allowReserved?: boolean}} [lookup]
  */
-function authenticatePinnedProject(
-  {
-    cwd,
-    getCwd,
-    fetchFunction,
-    credentials,
-    apiUrl,
-    apiToken,
-    stagingApiToken,
-    staging,
-    service,
-  },
+function authenticatePinnedProject(options, lookup) {
+  const authentication = projectAuthentication(options);
+  if (!authentication) return null;
+  const project = locatePinnedProject(options, lookup);
+  if (!authentication.hasTokenFor(project.apiUrl)) return null;
+  return { ...project, fetchFunction: authentication.fetchFunction };
+}
+
+/** @param {ServiceCommandOptions} options */
+function projectAuthentication(options) {
+  return authenticateApiCommand({
+    fetchFunction: options.service.fetch(options.fetchFunction),
+    apiUrl: options.apiUrl,
+    apiToken: options.apiToken,
+    stagingApiToken: options.stagingApiToken,
+    staging: options.staging,
+    readStoredTokens: storedTokenReader(options.credentials),
+  });
+}
+
+/**
+ * @param {ServiceCommandOptions} options
+ * @param {{fromApplication?: boolean, allowReserved?: boolean}} [lookup]
+ */
+function locatePinnedProject(
+  { cwd, getCwd, apiUrl, staging },
   { fromApplication = false, allowReserved = false } = {},
 ) {
-  const authentication = authenticateApiCommand({
-    fetchFunction: service.fetch(fetchFunction),
-    apiUrl,
-    apiToken,
-    stagingApiToken,
-    staging,
-    readStoredTokens: storedTokenReader(credentials),
-  });
-  if (authentication === null) return null;
-
   const directory = cwd ?? getCwd();
   const project = fromApplication
     ? readPinnedOrApplicationProject({
@@ -4981,13 +5028,7 @@ function authenticatePinnedProject(
       "The requested API environment does not match the Project origin. No request was made.",
     );
   }
-  if (!authentication.hasTokenFor(project.apiUrl)) return null;
-
-  return {
-    cwd: directory,
-    ...project,
-    fetchFunction: authentication.fetchFunction,
-  };
+  return { cwd: directory, ...project };
 }
 
 /**
