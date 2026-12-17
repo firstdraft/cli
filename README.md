@@ -15,7 +15,7 @@ is the Codespaces fallback.
 - local Plan initialization, UUIDs, application keys, and source hashing;
 - conditional Revision publication and conflict reporting;
 - analysis polling and complete GapSet output;
-- Compile and [optional live previews](docs/commands.md#share-a-live-preview) for sample apps;
+- Compile and [optional live previews](docs/commands.md#run-a-live-preview) for sample apps;
 - retained Compilation inspection, cancellation, and artifact download;
 - terminal output, exit status, and recovery contracts;
 - the npm package with live screen publication; and

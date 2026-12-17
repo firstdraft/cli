@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   FirstDraftNetworkError,
   FirstDraftProtocolError,
@@ -18,7 +19,9 @@ export class PreviewRegistrationError extends Error {
     super(
       problem?.code === "preview_source_mismatch"
         ? "Check the original .firstdraft/gaps.json. If multiple builds match, pass --compilation with the original Compilation ID."
-        : "First Draft could not authorize this preview.",
+        : problem?.code === "preview_retired"
+          ? "This login cannot resume the saved link. Confirm 'firstdraft preview stop' as the owner before requesting a new link."
+          : "First Draft could not authorize this preview.",
     );
     this.status = status;
     this.problem = problem;
@@ -102,17 +105,29 @@ function invalid(status = 200) {
   );
 }
 
-/** @param {Options} options */
-export async function registerPreview(options) {
+/** @param {Options["state"]} state @param {string} id */
+function checkResume(state, id) {
+  const current = state.read();
+  if (current?.grant?.id !== id || current.stopping)
+    throw new PreviewError("The preview was stopped during startup.");
+}
+
+/** @param {Options} options @param {()=>void} releaseOnResume */
+export async function registerPreview(options, releaseOnResume) {
   const { cwd, projectId, apiUrl, compilationId, state } = options;
   const digest = originalGapSetDigest(cwd, projectId);
   const endpoint = serviceEndpoint(SERVICE_ROUTES.registerPreview, apiUrl, {
     project_id: projectId,
   });
   let saved = state.read();
-  if (!saved || (saved.grant && saved.grant.expires * 1000 <= Date.now())) {
+  if (!saved) {
     saved = { proof: randomBytes(32).toString("hex") };
     state.write(saved);
+  }
+  if (saved.stopping) {
+    throw new PreviewError(
+      "This preview is stopping. Retry 'firstdraft preview stop' to confirm retirement before starting a new link.",
+    );
   }
   if (
     saved.grant &&
@@ -125,17 +140,23 @@ export async function registerPreview(options) {
   const fingerprint = sha256(saved.proof);
   // A planning folder records the last download, which may have gone to a different app.
   const selected = compilationId ?? saved.grant?.compilation_id;
+  // A resume never writes the grant. Let Stop interrupt a slow recheck.
+  if (saved.grant) releaseOnResume();
   const body = await exchange(options, endpoint, {
     fingerprint,
     gap_set_sha256: digest,
     compilation_id: selected,
+    preview_id: saved.grant?.id,
   }).catch((error) => {
     if (
       error instanceof PreviewRegistrationError &&
       error.status === 409 &&
-      error.problem?.code === "preview_retired" &&
-      !saved.grant
+      error.problem?.code === "preview_retired"
     ) {
+      if (saved.grant) {
+        checkResume(state, saved.grant.id);
+        throw error;
+      }
       // The original receipt never arrived. No saved grant exists for stop.
       state.clear();
       throw new PreviewError(
@@ -144,16 +165,11 @@ export async function registerPreview(options) {
     }
     throw error;
   });
-  const now = Math.floor(Date.now() / 1000);
   if (
     !isUuidV7(body?.id) ||
     !isUuidV7(body?.compilation_id) ||
     (selected && selected !== body.compilation_id) ||
-    !Number.isSafeInteger(body.expires) ||
-    body.expires <= now ||
-    body.expires > now + 3660 ||
-    (saved.grant &&
-      (saved.grant.id !== body.id || saved.grant.expires !== body.expires))
+    (saved.grant && saved.grant.id !== body.id)
   ) {
     throw invalid();
   }
@@ -165,9 +181,9 @@ export async function registerPreview(options) {
   const grant = {
     id: String(body.id),
     compilation_id: String(body.compilation_id),
-    expires: Number(body.expires),
   };
   if (!saved.grant) state.write({ proof: saved.proof, grant });
+  else checkResume(state, grant.id);
   return {
     ...grant,
     host,
@@ -176,25 +192,56 @@ export async function registerPreview(options) {
       project_id: projectId,
       compilation_id: grant.compilation_id,
       preview_url: "https://" + host,
-      expires_at: new Date(grant.expires * 1000).toISOString(),
     },
   };
 }
 
-/** @param {Options} options */
-export async function stopPreview(options) {
-  const { projectId, apiUrl, state } = options;
-  const grant = state.read()?.grant;
-  if (!grant)
+/**
+ * The launcher holds the grant lock until frpc exits. Record Stop before
+ * waiting so neither it nor a late registration can reconnect on a retry.
+ * @param {Options["state"]} state
+ * @param {typeof import("../preview-state.js").acquire} acquire
+ */
+export async function disconnectPreview(state, acquire) {
+  const saved = state.read();
+  if (!saved?.grant)
     throw new PreviewError(
       "No saved preview was found here. Use the same workspace and CLI configuration.",
     );
+  if (!saved.stopping) state.write({ ...saved, stopping: true });
+  const deadline = Date.now() + 5000;
+  do {
+    const release = await acquire(saved.grant.id);
+    if (release) {
+      release();
+      return { id: saved.grant.id, disconnected: true };
+    }
+    await delay(100);
+  } while (Date.now() < deadline);
+  return { id: saved.grant.id, disconnected: false };
+}
+
+/** @param {Options} options @param {Awaited<ReturnType<typeof disconnectPreview>>} local */
+export async function stopPreview(options, local) {
+  const { projectId, apiUrl, state } = options;
   const endpoint = serviceEndpoint(SERVICE_ROUTES.stopPreview, apiUrl, {
     project_id: projectId,
-    id: grant.id,
+    id: local.id,
   });
   const body = await exchange(options, endpoint, {}, true);
-  if (body?.id !== grant.id || body?.stopped !== true) throw invalid();
-  state.clear();
+  if (body?.id !== local.id || body?.stopped !== true) throw invalid();
+  if (!local.disconnected)
+    throw new PreviewError(
+      "First Draft retired the link. The local connector may still be running. End the preview task and retry 'firstdraft preview stop'.",
+    );
+  try {
+    state.clear();
+  } catch (error) {
+    if (!(error instanceof PreviewError)) throw error;
+    throw new PreviewError(
+      "First Draft retired the link. The CLI could not clear the saved Stop. Check permissions in the private First Draft configuration directory and retry 'firstdraft preview stop'.",
+      { cause: error },
+    );
+  }
   return { project_id: projectId, stopped: true };
 }

@@ -11,8 +11,13 @@ repository's [tags](https://github.com/firstdraft/cli/tags) identify the source 
 
 ## 0.14.2
 
-- `firstdraft preview` starts or resumes a shareable development app in an enabled Linux workspace.
-  `firstdraft preview stop` retires the link. Both require API 0.12.2 or a later patch on that minor line.
+- `firstdraft preview` starts or resumes a live development preview in an enabled Linux workspace.
+  `firstdraft preview stop` attempts to close the local tunnel first. It requests retirement even
+  if the local connector hasn't confirmed it stopped.
+  The link has no time limit. Resuming the same preview lets previous visitors see later edits.
+  A resume requests the saved link by ID. If it is retired, confirm Stop before starting a new link.
+  Stop retires the link and leaves Rails available locally. End the original task to shut down Rails.
+  Both commands require API 0.12.2 or a later patch on that minor line for their service requests.
   Existing commands keep their supported service range. Use sample data because anyone with the link
   can interact with the app.
 
