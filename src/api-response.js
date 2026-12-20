@@ -115,6 +115,10 @@ export const SERVICE_ROUTES = {
     method: "POST",
     path: "/v1/projects/{project_id}/notes",
   },
+  listMaintenanceTargets: {
+    method: "GET",
+    path: "/v1/maintenance/targets",
+  },
   listMaintenanceItems: {
     method: "GET",
     path: "/v1/projects/{project_id}/environments/{environment_name}/items",

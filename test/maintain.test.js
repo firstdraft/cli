@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   mkdtempSync,
   mkdirSync,
@@ -63,7 +64,10 @@ Commands:
   ask-owner  Record a question for the owner about one item
 
 Options:
+      --project <url>       Project or Environment URL at this origin
       --environment <name>  Deployed Environment (default: production)
+      --summary             Group all pages by dependency and manifest
+      --targets             List your Environment URLs for --project
       --page <n>            Page of open items to read (default: 1)
       --staging             Use staging; reject a different saved origin
   -h, --help                Show help
@@ -78,7 +82,8 @@ is null. When reports are on, it also says on standard error when to send a
 failure report about an error item. Maintain commands use the API origin
 pinned by publication. Without planning state here, they read the
 Project from .firstdraft/gaps.json and use --staging, FIRSTDRAFT_API_URL, or
-production.
+production. With neither file, the CLI matches the GitHub origin remote
+to one of your Environments. Use --targets to find a URL for --project.
 `;
 
 const MAINTAIN_SHOW_HELP = `First Draft CLI
@@ -87,6 +92,7 @@ Usage:
   firstdraft maintain show <item-id> [--environment <name>]
 
 Options:
+      --project <url>       Project or Environment URL at this origin
       --environment <name>  Deployed Environment (default: production)
       --staging             Use staging; reject a different saved origin
   -h, --help                Show help
@@ -112,6 +118,7 @@ Options:
       --cause <cause>       generated_code, later_code, configuration_or_host,
                             data, dependency, not_a_bug, or unknown
       --detail <text>       What resolved it, such as a pull request URL
+      --project <url>       Project or Environment URL at this origin
       --environment <name>  Deployed Environment (default: production)
       --staging             Use staging; reject a different saved origin
   -h, --help                Show help
@@ -133,6 +140,7 @@ Usage:
 Options:
       --until <time>        ISO 8601 time with its offset, within the next
                             90 days, such as 2026-12-09T15:00:00Z
+      --project <url>       Project or Environment URL at this origin
       --environment <name>  Deployed Environment (default: production)
       --staging             Use staging; reject a different saved origin
   -h, --help                Show help
@@ -155,6 +163,7 @@ Usage:
 Options:
       --question <text>     What the owner needs to decide, in at most 500
                             characters
+      --project <url>       Project or Environment URL at this origin
       --environment <name>  Deployed Environment (default: production)
       --staging             Use staging; reject a different saved origin
   -h, --help                Show help
@@ -186,6 +195,219 @@ test("maintain help is printed on stdout and lists its commands", async () => {
       assert.ok(line.length <= 80, line);
     }
   }
+});
+
+test("a clean checkout matches only one authorized GitHub origin across all pages", async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "maintain-origin-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q"], { cwd });
+  const target = {
+    project_id: PROJECT_ID,
+    project_name: "Garden",
+    name: "production",
+    repository: "Example/Garden",
+  };
+  const second = {
+    ...target,
+    project_id: "01900000-0000-7000-8000-000000006002",
+  };
+  for (const remote of [
+    "git@github.com:example/garden.git",
+    "https://github.com/Example/Garden",
+    "ssh://git@github.com/example/garden.git",
+  ]) {
+    execFileSync("git", ["config", "remote.origin.url", remote], { cwd });
+    /** @type {FetchCall[]} */
+    const calls = [];
+    const result = await invoke(["maintain", "show", ITEM_ID], {
+      cwd,
+      apiUrl: API_URL,
+      fetchFunction: sequenceFetch(
+        [
+          jsonResponse({
+            targets: [{ ...second, name: "staging" }],
+            next_page: 2,
+          }),
+          jsonResponse({ targets: [target], next_page: null }),
+          jsonResponse(showBody()),
+        ],
+        calls,
+      ),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      calls.map((c) => String(c.input)),
+      [
+        API_URL + "/v1/maintenance/targets?page=1",
+        API_URL + "/v1/maintenance/targets?page=2",
+        API_URL + ITEM_PATH,
+      ],
+    );
+  }
+  /** @type {FetchCall[]} */
+  const calls = [];
+  const ambiguous = await invoke(["maintain", "show", ITEM_ID], {
+    cwd,
+    apiUrl: API_URL,
+    fetchFunction: sequenceFetch(
+      [
+        jsonResponse({ targets: [target], next_page: 2 }),
+        jsonResponse({ targets: [second], next_page: null }),
+      ],
+      calls,
+    ),
+  });
+  assertHandledFailure(ambiguous, "maintenance_target_required");
+  assert.equal(JSON.parse(ambiguous.stderr).targets.length, 2);
+  assert.equal(calls.length, 2);
+});
+
+test("a Project or Environment URL works without local state and cannot redirect a login or override state", async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "maintain-url-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const url = API_URL + "/projects/" + PROJECT_ID;
+  for (const [project, environment] of [
+    [url, "production"],
+    [url + "/environments/staging", "staging"],
+  ]) {
+    /** @type {FetchCall[]} */
+    const calls = [];
+    const body = indexBody({
+      environment: { project_id: PROJECT_ID, name: environment },
+    });
+    const result = await invoke(["maintain", "--project", String(project)], {
+      cwd,
+      apiUrl: API_URL,
+      fetchFunction: sequenceFetch([jsonResponse(body)], calls),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      String(calls[0]?.input),
+      API_URL +
+        ITEMS_PATH.replace("production", String(environment)) +
+        "?page=1",
+    );
+  }
+  for (const project of [
+    url + "2",
+    url.replace("api.example", "other.example"),
+    url.replace("6001", "6002"),
+    url + "/environments/staging",
+  ]) {
+    const result = await invoke(
+      ["maintain", "--project", project, "--environment", "production"],
+      { cwd: projectDirectory(t), apiUrl: API_URL },
+    );
+    assertHandledFailure(result, "invalid_configuration", 2);
+  }
+});
+
+test("the summary groups by package and manifest across pages without repeating an item", async (t) => {
+  const dependency = {
+    ecosystem: "npm",
+    package: "sample-lib",
+    manifest: "package-lock.json",
+    advisory: "GHSA-aaaa-bbbb-cccc",
+  };
+  const observation = {
+    source: "github",
+    signal: "dependabot_alert",
+    url: "https://github.com/acme/app/security/dependabot/1",
+    state: "active",
+    checked_at: null,
+    recovered_at: null,
+    recovery_url: null,
+    failure_times: [],
+    dependency,
+  };
+  const alert = summaryBody({ observation, title: "First advisory" });
+  const second = summaryBody({
+    id: OTHER_ITEM_ID,
+    severity: "warning",
+    observation: {
+      ...observation,
+      dependency: { ...dependency, advisory: "GHSA-bbbb-cccc-dddd" },
+    },
+  });
+  const other = summaryBody({
+    id: "3f2c9a4e-8d1b-4c7a-9e5f-0a1b2c3d4e5a",
+    observation: {
+      ...observation,
+      dependency: { ...dependency, manifest: "sub/package-lock.json" },
+    },
+  });
+  /** @type {FetchCall[]} */
+  const calls = [];
+  const result = await invoke(["maintain", "--summary"], {
+    cwd: projectDirectory(t),
+    fetchFunction: sequenceFetch(
+      [
+        jsonResponse(indexBody({ items: [alert, other], next_page: 2 })),
+        jsonResponse(indexBody({ items: [other, second] })),
+      ],
+      calls,
+    ),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    new Headers(calls[0]?.init?.headers).get("FirstDraft-Maintenance"),
+    "observations",
+  );
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.total, 3);
+  assert.equal(output.groups.length, 2);
+  assert.equal(output.groups[0].severity, "error");
+  assert.equal(output.groups[0].count, 2);
+  assert.deepEqual(
+    output.groups[0].items.map((/** @type {{id:string}} */ item) => item.id),
+    [ITEM_ID, OTHER_ITEM_ID],
+  );
+  assert.equal(output.groups[0].items[1].advisory, "GHSA-bbbb-cccc-dddd");
+  assert.equal(output.groups[1].manifest, "sub/package-lock.json");
+});
+
+test("targets lists the selected origin and rejects malformed results", async (t) => {
+  const cwd = projectDirectory(t);
+  const target = {
+    name: "staging",
+    repository: null,
+    project_id: PROJECT_ID,
+    project_name: "Garden",
+  };
+  const result = await invoke(["maintain", "--targets"], {
+    cwd,
+    apiUrl: API_URL,
+    fetchFunction: sequenceFetch([
+      jsonResponse({ targets: [target], next_page: null }),
+    ]),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    JSON.parse(result.stdout).targets[0].url,
+    API_URL + "/projects/" + PROJECT_ID + "/environments/staging",
+  );
+  const invalid = await invoke(["maintain", "--targets"], {
+    cwd,
+    apiUrl: API_URL,
+    fetchFunction: sequenceFetch([
+      jsonResponse({
+        targets: [{ ...target, name: "bad/name" }],
+        next_page: null,
+      }),
+    ]),
+  });
+  assertHandledFailure(invalid, "invalid_maintain_response");
+});
+
+test("an explicit URL cannot hide corrupt local state", async (t) => {
+  const cwd = projectDirectory(t);
+  writeFileSync(path.join(cwd, ".firstdraft", "state.json"), "broken");
+  const result = await invoke(
+    ["maintain", "--project", API_URL + "/projects/" + PROJECT_ID],
+    { cwd, apiUrl: API_URL },
+  );
+  assertHandledFailure(result, "local_input_unreadable");
+  assert.match(JSON.parse(result.stderr).detail, /state\.json/);
 });
 
 test("maintain prints the validated open-item index", async (context) => {
@@ -945,7 +1167,11 @@ test("an application gaps.json that names no Project is unreadable local state",
       fetchFunction: async () => assert.fail("No request was expected"),
     });
     assertHandledFailure(result, "local_input_unreadable");
-    assert.match(JSON.parse(result.stderr).detail, /\.firstdraft\/gaps\.json/);
+    assert.ok(
+      JSON.parse(result.stderr).detail.includes(
+        path.join(".firstdraft", "gaps.json"),
+      ),
+    );
     assertNoSecrets(result);
   }
 });
@@ -1095,8 +1321,8 @@ test("maintain syntax and local state fail before network access", async (contex
   const uninitialized = mkdtempSync(path.join(tmpdir(), "firstdraft-maint-"));
   context.after(() => rmSync(uninitialized, { recursive: true, force: true }));
   const unreadable = await invoke(["maintain"], { cwd: uninitialized });
-  assertHandledFailure(unreadable, "local_input_unreadable");
-  assert.match(JSON.parse(unreadable.stderr).detail, /\.firstdraft\/design/);
+  assertHandledFailure(unreadable, "maintenance_target_required");
+  assert.match(JSON.parse(unreadable.stderr).detail, /--targets/);
 
   const unpushed = await invoke(["maintain", "show", ITEM_ID], {
     cwd: projectDirectory(context, { pushed: false }),

@@ -427,6 +427,10 @@ an error.
 
 ## Maintenance recovery
 
+If `maintenance_target_required` includes several matches, choose one. Otherwise run `firstdraft maintain --targets`.
+Pass the Environment URL as `--project <url>` on each command. For `local_input_unreadable`, preserve and repair the
+named file first. An explicit URL never overrides damaged state.
+
 The index and `show` only read, so they are safe to retry a bounded number of times. A deferral, a question, and a
 resolution are not. After an unconfirmed deferral or question, run `maintain` and reassess the item before sending it
 again: a deferred item is left out of the index, and an item that reopened since is back without its deferral or
@@ -506,6 +510,7 @@ again. First Draft refuses to resolve an item that is still resolved, with `main
 | `note <kind>`                                              | `note_rejected`, `note_unavailable`, `account_unavailable`, `invalid_server_response`              |    1 | The note was refused or its outcome is unconfirmed, or the account read failed; continue without it.                         |
 | `report`, `note wrong_output`                              | `compilation_not_recorded`                                                                         |    1 | No Compilation was given or recorded; nothing was sent ([recovery](#report-and-note-errors)).                                |
 | `note <kind>`                                              | `note_incomplete`                                                                                  |    2 | A field the note needs had nothing left after shaping; nothing was sent.                                                     |
+| `maintain` commands                                        | `maintenance_target_required`                                                                      |    1 | Choose a Project with `--project` from `maintain --targets`.                                                                 |
 | `maintain` commands                                        | `maintain_rejected`                                                                                |    1 | Refused with a validated problem; `response.code` says why ([recovery](#maintenance-recovery)).                              |
 | `maintain` commands                                        | `maintain_unavailable`                                                                             |    1 | The request failed or its result is unconfirmed; retry a read, and reassess the item before any write again.                 |
 | `maintain` commands                                        | `invalid_maintain_response`                                                                        |    1 | A success response violated the contract; retrying unchanged will not repair it.                                             |

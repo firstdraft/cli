@@ -9,6 +9,13 @@ carry no release status. The `v<version>` tag and npm show whether a version is 
 Entries start with the first version prepared after this file was added, and earlier versions have none. The
 repository's [tags](https://github.com/firstdraft/cli/tags) identify the source of each published version.
 
+## 0.14.3
+
+- `firstdraft maintain` can find an existing monitored app by its GitHub remote when the checkout has no
+  First Draft files. Use `--targets` to list your Environments or `--project URL` to select one explicitly.
+- Use `maintain --summary` to group advisories across pages. Each item still has its own ID and resolution.
+  API 0.12.3 adds target discovery and evidence of recovery. Existing commands keep their supported API range.
+
 ## 0.14.2
 
 - `firstdraft preview` starts or resumes a live development preview in an enabled Linux workspace.
