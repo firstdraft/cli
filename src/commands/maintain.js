@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import {
   FirstDraftNetworkError,
   FirstDraftProtocolError,
@@ -8,7 +11,13 @@ import {
   sendRequest,
   serviceEndpoint,
 } from "../api-response.js";
-import { readPinnedOrApplicationProject } from "../plan-state.js";
+import {
+  readPinnedOrApplicationProject,
+  maintenanceProjectFile,
+  PlanStateConfigurationError,
+  PlanStateLocalError,
+  isUuidV7,
+} from "../plan-state.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_ENVIRONMENT = "production";
@@ -59,7 +68,7 @@ const SUMMARY_KEYS = [
   "resolution_cause",
   "issue_url",
 ];
-const DETAIL_KEYS = [...SUMMARY_KEYS, "evidence", "done_when"];
+
 const DEFERRAL_KEYS = ["id", "deferred_until"];
 const OWNER_QUESTION_KEYS = ["id", "owner_asked_at"];
 const EVIDENCE_KEYS = [
@@ -134,20 +143,170 @@ export function isResolutionCause(value) {
   );
 }
 
-/**
- * The Project and origin every maintain request uses, read once per command:
- * the Project's state, in `cwd` or in an adopted application's archive at
- * .firstdraft/design, or else the Project the application's own
- * .firstdraft/gaps.json names, at the origin `login` would select.
- *
- * @param {{cwd: string, fileSystem?: import("../plan-state.js").PlanStateFileSystem, selectOrigin: () => string}} options
- * @returns {MaintainContext}
- */
-export function readMaintainContext({ cwd, fileSystem, selectOrigin }) {
-  const { apiUrl, projectId, fromApplication } = readPinnedOrApplicationProject(
-    { cwd, fileSystem, selectOrigin },
+/** @typedef {{project_id:string, project_name:string|null, name:string, repository:string|null}} Target */
+
+export class MaintenanceTargetRequired extends Error {
+  /** @param {Target[]} targets */
+  constructor(targets) {
+    super(
+      targets.length > 1
+        ? "Several Projects match this repository. Choose a URL with --project."
+        : "No matching Project was found. Run 'firstdraft maintain --targets' and pass an Environment URL with --project.",
+    );
+    this.targets = targets;
+  }
+}
+
+/** @param {string} cwd */
+function githubOrigin(cwd) {
+  if (!existsSync(path.join(cwd, ".git"))) return null;
+  const remote = spawnSync(
+    "git",
+    ["config", "--local", "--get", "remote.origin.url"],
+    { cwd, encoding: "utf8", timeout: 5000 },
   );
-  return { apiUrl, projectId, fromApplication };
+  if (remote.status !== 0) return null;
+  const match =
+    /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([a-z0-9-]+\/[a-z0-9_.-]+?)\/?$/i.exec(
+      remote.stdout.trim(),
+    );
+  return match?.[1]?.replace(/\.git$/i, "").toLowerCase() ?? null;
+}
+
+/** @param {unknown} target @returns {target is Target} */
+function validTarget(target) {
+  return (
+    hasExactKeys(target, [
+      "project_id",
+      "project_name",
+      "name",
+      "repository",
+    ]) &&
+    isUuidV7(target.project_id) &&
+    isNullableString(target.project_name) &&
+    isEnvironmentName(target.name) &&
+    isNullableString(target.repository)
+  );
+}
+
+/** @param {{apiUrl:string,fetchFunction:typeof globalThis.fetch,createRequestSignal?:(timeoutMs:number)=>AbortSignal}} options */
+export async function maintenanceTargets({
+  apiUrl,
+  fetchFunction,
+  createRequestSignal = (ms) => AbortSignal.timeout(ms),
+}) {
+  /** @type {Target[]} */
+  const targets = [];
+  let page = 1;
+  while (true) {
+    const endpoint = serviceEndpoint(
+      SERVICE_ROUTES.listMaintenanceTargets,
+      apiUrl,
+      {},
+    );
+    endpoint.url.searchParams.set("page", String(page));
+    const { status, body } = await request(fetchFunction, endpoint, {
+      createRequestSignal,
+    });
+    if (
+      !hasExactKeys(body, ["targets", "next_page"]) ||
+      !Array.isArray(body.targets) ||
+      !body.targets.every(validTarget) ||
+      !(body.next_page === null || body.next_page === page + 1)
+    )
+      throw new MaintainResponseInvalidError(status);
+    targets.push(...body.targets);
+    if (body.next_page === null)
+      return targets.map((target) => ({
+        ...target,
+        url:
+          apiUrl +
+          "/projects/" +
+          target.project_id +
+          "/environments/" +
+          target.name,
+      }));
+    page++;
+  }
+}
+
+/**
+ * @param {{cwd:string,fileSystem?:import("../plan-state.js").PlanStateFileSystem,selectOrigin:()=>string,project?:string,environment?:string,fetchFunction:typeof globalThis.fetch,createRequestSignal?:(timeoutMs:number)=>AbortSignal}} options
+ * @returns {Promise<MaintainContext & {environment:string}>}
+ */
+export async function readMaintainContext({
+  cwd,
+  fileSystem,
+  selectOrigin,
+  project,
+  environment,
+  fetchFunction,
+  createRequestSignal,
+}) {
+  let local;
+  /** @type {string|null} */
+  let file = ".firstdraft";
+  try {
+    file = maintenanceProjectFile(cwd, fileSystem);
+    if (file)
+      local = readPinnedOrApplicationProject({ cwd, fileSystem, selectOrigin });
+  } catch (error) {
+    if (!(error instanceof PlanStateLocalError)) throw error;
+    throw new PlanStateLocalError(
+      "Could not read " +
+        file +
+        ". Preserve the file and restore a valid copy before retrying. No request was made.",
+    );
+  }
+  const apiUrl = local?.apiUrl ?? selectOrigin();
+  if (project !== undefined) {
+    const url = URL.canParse(project) ? new URL(project) : null;
+    const match = url?.pathname.match(
+      /^\/projects\/([^/]+)(?:\/environments\/([^/]+))?\/?$/,
+    );
+    if (
+      !url ||
+      url.username ||
+      url.password ||
+      url.origin !== apiUrl ||
+      !match ||
+      !isUuidV7(match[1]) ||
+      (local && local.projectId !== match[1]) ||
+      (match[2] !== undefined &&
+        (!isEnvironmentName(match[2]) ||
+          (environment !== undefined && environment !== match[2])))
+    ) {
+      throw new PlanStateConfigurationError(
+        "Use a Project or Environment URL matching this origin, local Project and --environment. No request was made.",
+      );
+    }
+    return {
+      apiUrl,
+      projectId: match[1],
+      environment: match[2] ?? environment ?? DEFAULT_ENVIRONMENT,
+      fromApplication: false,
+    };
+  }
+  const name = environment ?? DEFAULT_ENVIRONMENT;
+  if (local) return { ...local, environment: name };
+  const repository = githubOrigin(cwd);
+  if (!repository) throw new MaintenanceTargetRequired([]);
+  const targets = await maintenanceTargets({
+    apiUrl,
+    fetchFunction,
+    createRequestSignal,
+  });
+  const matches = targets.filter(
+    (t) => t.repository?.toLowerCase() === repository && t.name === name,
+  );
+  if (matches.length !== 1 || !matches[0])
+    throw new MaintenanceTargetRequired(matches);
+  return {
+    apiUrl,
+    projectId: matches[0].project_id,
+    environment: name,
+    fromApplication: false,
+  };
 }
 
 /**
@@ -212,6 +371,67 @@ export async function listMaintenanceItems({
   };
 }
 
+/** @param {MaintainRequestOptions} options */
+export async function summarizeMaintenanceItems(options) {
+  const seen = new Set();
+  /** @type {Map<string,{severity:string,items:Record<string,unknown>[]}>} */
+  const groups = new Map();
+  const severityOrder = [...SEVERITIES];
+  let page = 1;
+  while (true) {
+    const result = await listMaintenanceItems({ ...options, page });
+    for (const item of result.items) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      const observation = item.observation;
+      const dependency = isRecord(observation) ? observation.dependency : null;
+      const severity = String(item.severity);
+      if (!isRecord(dependency)) {
+        groups.set(String(item.id), { severity, items: [item] });
+        continue;
+      }
+      const {
+        ecosystem,
+        package: packageName,
+        manifest,
+        advisory,
+      } = dependency;
+      const key = JSON.stringify([ecosystem, packageName, manifest]);
+      const group = groups.get(key) ?? {
+        ecosystem,
+        package: packageName,
+        manifest,
+        severity,
+        items: /** @type {Record<string,unknown>[]} */ ([]),
+      };
+      if (
+        severityOrder.indexOf(severity) < severityOrder.indexOf(group.severity)
+      )
+        group.severity = severity;
+      group.items.push({
+        id: item.id,
+        advisory,
+        severity,
+        url: isRecord(observation) ? observation.url : null,
+      });
+      groups.set(key, group);
+    }
+    if (result.next_page === null)
+      return {
+        environment: result.environment,
+        total: seen.size,
+        groups: [...groups.values()]
+          .map((group) => ({ ...group, count: group.items.length }))
+          .sort(
+            (a, b) =>
+              severityOrder.indexOf(a.severity) -
+              severityOrder.indexOf(b.severity),
+          ),
+      };
+    page = Number(result.next_page);
+  }
+}
+
 /**
  * Read one item with its latest evidence and what done means.
  *
@@ -238,8 +458,9 @@ export async function showMaintenanceItem({
   if (
     !hasExactKeys(body, ITEM_RESPONSE_KEYS) ||
     !isEnvironment(body.environment, projectId, environment) ||
-    !hasExactKeys(item, DETAIL_KEYS) ||
-    !isSummary(pick(item, SUMMARY_KEYS)) ||
+    !isRecord(item) ||
+    !hasExactKeys(item, [...summaryKeys(item), "evidence", "done_when"]) ||
+    !isSummary(pick(item, summaryKeys(item))) ||
     item.id !== itemId ||
     !(item.evidence === null || isEvidence(item.evidence)) ||
     typeof item.done_when !== "string"
@@ -411,6 +632,7 @@ async function request(fetchFunction, endpoint, { createRequestSignal, json }) {
     response = await sendRequest(fetchFunction, endpoint, {
       headers: {
         Accept: "application/json, application/problem+json",
+        "FirstDraft-Maintenance": "observations",
         ...(json === undefined ? {} : { "Content-Type": "application/json" }),
       },
       ...(json === undefined ? {} : { body: JSON.stringify(json) }),
@@ -464,9 +686,74 @@ function isEnvironment(value, projectId, name) {
   );
 }
 
+/** @param {unknown} value */
+function validSourceUrl(value) {
+  return (
+    value === null ||
+    (typeof value === "string" &&
+      /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/[^\s]+$/.test(
+        value,
+      ))
+  );
+}
+
+/** @param {unknown} value */
+function validObservation(value) {
+  if (
+    !hasExactKeys(value, [
+      "source",
+      "signal",
+      "url",
+      "state",
+      "checked_at",
+      "recovered_at",
+      "recovery_url",
+      "failure_times",
+      "dependency",
+    ])
+  )
+    return false;
+  const dep = value.dependency;
+  return (
+    typeof value.source === "string" &&
+    typeof value.signal === "string" &&
+    typeof value.state === "string" &&
+    ["unknown", "active", "passing", "merged", "closed"].includes(
+      value.state,
+    ) &&
+    validSourceUrl(value.url) &&
+    validSourceUrl(value.recovery_url) &&
+    (value.checked_at === null || isTimestamp(value.checked_at)) &&
+    (value.recovered_at === null || isTimestamp(value.recovered_at)) &&
+    Array.isArray(value.failure_times) &&
+    value.failure_times.every(isTimestamp) &&
+    (dep === null ||
+      (value.source === "github" &&
+        value.signal === "dependabot_alert" &&
+        hasExactKeys(dep, ["ecosystem", "package", "manifest", "advisory"]) &&
+        typeof dep.package === "string" &&
+        typeof dep.ecosystem === "string" &&
+        typeof dep.advisory === "string" &&
+        isNullableString(dep.manifest)))
+  );
+}
+
+/** @param {Record<string,unknown>} item */
+function summaryKeys(item) {
+  return Object.hasOwn(item, "observation")
+    ? [...SUMMARY_KEYS, "observation"]
+    : SUMMARY_KEYS;
+}
+
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isSummary(value) {
-  if (!hasExactKeys(value, SUMMARY_KEYS)) return false;
+  if (!isRecord(value) || !hasExactKeys(value, summaryKeys(value)))
+    return false;
+  if (
+    Object.hasOwn(value, "observation") &&
+    !validObservation(value.observation)
+  )
+    return false;
 
   return (
     isItemId(value.id) &&
@@ -545,7 +832,7 @@ function copyEnvironment(environment) {
 
 /** @param {Record<string, unknown>} item */
 function copySummary(item) {
-  return pick(item, SUMMARY_KEYS);
+  return pick(item, summaryKeys(item));
 }
 
 /** @param {Record<string, unknown>} evidence */

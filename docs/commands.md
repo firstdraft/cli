@@ -1190,6 +1190,10 @@ firstdraft maintain ask-owner 7b0e1d2c-3a4f-4e5d-8c6b-9a0f1e2d3c4b \
 firstdraft maintain defer 7b0e1d2c-3a4f-4e5d-8c6b-9a0f1e2d3c4b --until 2026-12-09T15:00:00Z
 ```
 
+The Environment page defaults to Automatic. Verified recoveries of workflows, Dependabot pull requests and
+monitors can therefore leave the open queue between reads. Use `maintain show ITEM_ID` to check an item's status.
+Select Manual review on that Environment to keep recovered items open until you or your agent resolve them.
+
 `firstdraft maintain` first reads the account with a `GET` of `/v1/account` at the Project's origin, as a report
 command does, then prints one page of the Environment's open items, most severe first, 200 per page. Each item has
 `id`, `kind`, `severity`, `title`, `occurrences`, `first_seen_at`, `last_seen_at`, `last_release`, `status`,
@@ -1241,6 +1245,13 @@ question. First Draft stores the
 question and sends it nowhere for now: no email, GitHub issue, or request log carries it, because it can quote end
 users. Write only what the owner needs to decide, in your own words, and never a secret.
 
+Use `firstdraft maintain --summary` to read all pages and group dependency alerts by ecosystem, package and
+manifest. The result includes `total` distinct items and `groups` in highest severity order. Each alert keeps
+its ID, advisory, severity and GitHub URL. Other items stay separate. Omit `--summary` for full paged entries.
+With API 0.12.3 the CLI requests `observation` on items, including source, signal, source link, dependency,
+distinct recent failure times, last check, state and any verified recovery time and link. Older services omit it,
+so the summary leaves those entries separate. A count of reports does not tell you how many attempts failed.
+
 Both refuse a resolved item with `409 item_already_resolved`.
 
 Each command takes `--environment`, which defaults to `production`: a lowercase name of letters, digits, and hyphens
@@ -1263,7 +1274,16 @@ Project's directory. They find the Project in this order:
    It is `applicationProjectLine` in `src/agent-sentences.js`. A Project on another origin answers
    `environment_not_found`.
 
-Without either, or with a `gaps.json` that names no Project, the command ends with `local_input_unreadable`. `show`,
+3. With neither file, the CLI compares the GitHub `origin` remote in the checkout root with the signed-in owner's
+   linked repositories for this Environment. It compares names locally, ignoring case and the Git suffix.
+   This lookup and `firstdraft maintain --targets` read all target pages and need service API 0.12.3 or later.
+   One match selects it. If none or several match, use `--targets` and pass the chosen URL with `--project`.
+
+All item commands accept `--project <url>`, a Project or Environment link at the selected origin. A Project link
+uses the usual Environment default. An Environment link supplies its name. A conflicting Project, origin or
+explicit Environment stops the command. Neither a URL nor discovery replaces invalid local files.
+
+After identifying the Project, `show`,
 `resolve`, `defer`, and `ask-owner` make one request each, and the index two. Each request has a
 bounded timeout and refuses redirects; the commands change no local state, and print only a response that matches the
 contract exactly, including its Project ID, Environment name, and item ID. See
@@ -1307,6 +1327,7 @@ timeout. Each request takes its method and path from one
 | `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/progress-reports`                 | Send a progress report                          |
 | `POST` | `/v1/projects/{project_id}/compilations/{compilation_id}/failure-reports`                  | Send a failure report                           |
 | `POST` | `/v1/projects/{project_id}/notes`                                                          | Send a note                                     |
+| `GET`  | `/v1/maintenance/targets`                                                                  | List the owner's deployed Environments          |
 | `GET`  | `/v1/projects/{project_id}/environments/{environment_name}/items`                          | List an Environment's open items                |
 | `GET`  | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}`                | Read one item with its evidence                 |
 | `POST` | `/v1/projects/{project_id}/environments/{environment_name}/items/{item_id}/resolution`     | Resolve that item                               |

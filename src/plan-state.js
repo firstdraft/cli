@@ -196,6 +196,24 @@ function pinnedProjectDirectory(cwd, fileSystem) {
   return adoptedRoot ? path.join(cwd, ".firstdraft", "design") : cwd;
 }
 
+/** @param {string} cwd @param {PlanStateFileSystem} [fileSystem] */
+export function maintenanceProjectFile(cwd, fileSystem = DEFAULT_FILE_SYSTEM) {
+  const directory = path.join(cwd, ".firstdraft");
+  if (isAbsent(directory, fileSystem)) return null;
+  assertLocalDirectory(directory, fileSystem);
+  const base = pinnedProjectDirectory(cwd, fileSystem);
+  const state = path.join(base, ".firstdraft", "state.json");
+  if (!isAbsent(state, fileSystem)) return path.relative(cwd, state);
+  if (!isAbsent(path.join(cwd, APPLICATION_GAP_SET), fileSystem))
+    return APPLICATION_GAP_SET;
+  if (base !== cwd || !isAbsent(path.join(directory, "design"), fileSystem)) {
+    throw new PlanStateLocalError(
+      "Check the archived .firstdraft/design directory.",
+    );
+  }
+  return null;
+}
+
 // The Compilation whose code the CLI last recorded writing for the Project,
 // kept in its own file beside state.json so the state format stays as it
 // is. It moves with the planning state into an adopted root's archive.

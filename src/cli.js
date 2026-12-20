@@ -99,7 +99,10 @@ import {
   isResolutionReason,
   isTimestamp,
   listMaintenanceItems,
+  summarizeMaintenanceItems,
   readMaintainContext,
+  MaintenanceTargetRequired,
+  maintenanceTargets,
   resolveMaintenanceItem,
   showMaintenanceItem,
 } from "./commands/maintain.js";
@@ -637,7 +640,10 @@ Commands:
   ask-owner  Record a question for the owner about one item
 
 Options:
+      --project <url>       Project or Environment URL at this origin
       --environment <name>  Deployed Environment (default: production)
+      --summary             Group all pages by dependency and manifest
+      --targets             List your Environment URLs for --project
       --page <n>            Page of open items to read (default: 1)
       --staging             Use staging; reject a different saved origin
   -h, --help                Show help
@@ -652,7 +658,8 @@ is null. When reports are on, it also says on standard error when to send a
 failure report about an error item. Maintain commands use the API origin
 pinned by publication. Without planning state here, they read the
 Project from .firstdraft/gaps.json and use --staging, FIRSTDRAFT_API_URL, or
-production.
+production. With neither file, the CLI matches the GitHub origin remote
+to one of your Environments. Use --targets to find a URL for --project.
 `;
 
 const MAINTAIN_SHOW_HELP = `First Draft CLI
@@ -661,6 +668,7 @@ Usage:
   firstdraft maintain show <item-id> [--environment <name>]
 
 Options:
+      --project <url>       Project or Environment URL at this origin
       --environment <name>  Deployed Environment (default: production)
       --staging             Use staging; reject a different saved origin
   -h, --help                Show help
@@ -686,6 +694,7 @@ Options:
       --cause <cause>       generated_code, later_code, configuration_or_host,
                             data, dependency, not_a_bug, or unknown
       --detail <text>       What resolved it, such as a pull request URL
+      --project <url>       Project or Environment URL at this origin
       --environment <name>  Deployed Environment (default: production)
       --staging             Use staging; reject a different saved origin
   -h, --help                Show help
@@ -707,6 +716,7 @@ Usage:
 Options:
       --until <time>        ISO 8601 time with its offset, within the next
                             90 days, such as 2026-12-09T15:00:00Z
+      --project <url>       Project or Environment URL at this origin
       --environment <name>  Deployed Environment (default: production)
       --staging             Use staging; reject a different saved origin
   -h, --help                Show help
@@ -729,6 +739,7 @@ Usage:
 Options:
       --question <text>     What the owner needs to decide, in at most 500
                             characters
+      --project <url>       Project or Environment URL at this origin
       --environment <name>  Deployed Environment (default: production)
       --staging             Use staging; reject a different saved origin
   -h, --help                Show help
@@ -943,8 +954,6 @@ const MAINTAIN_DEFER_INVALID_ARGUMENTS_DETAIL =
   "Invalid arguments. Run 'firstdraft maintain defer --help' for usage.";
 const MAINTAIN_ASK_OWNER_INVALID_ARGUMENTS_DETAIL =
   "Invalid arguments. Run 'firstdraft maintain ask-owner --help' for usage.";
-const MAINTAIN_LOCAL_INPUT_UNREADABLE_DETAIL =
-  "Could not read valid local First Draft state. No network request was made. Run this command from the application's folder, where the CLI reads the Project from .firstdraft/gaps.json or from the state archived at .firstdraft/design, or from the directory whose .firstdraft holds the Project's state.";
 const MAINTAIN_NOT_PUSHED_DETAIL =
   "The local Project has no accepted Plan. Run 'firstdraft revision publish' first.";
 const MAINTAIN_REJECTED_DETAIL =
@@ -2057,7 +2066,10 @@ async function runMaintainIndex(options) {
       args: [...argv],
       options: {
         environment: { type: "string" },
+        project: { type: "string" },
         page: { type: "string" },
+        targets: { type: "boolean" },
+        summary: { type: "boolean" },
         staging: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
@@ -2079,7 +2091,16 @@ async function runMaintainIndex(options) {
 
   const environment = parsed.values.environment ?? DEFAULT_ENVIRONMENT;
   const page = parsePositiveInteger(parsed.values.page);
-  if (!isEnvironmentName(environment) || page === null) {
+  if (
+    !isEnvironmentName(environment) ||
+    page === null ||
+    (parsed.values.summary &&
+      (parsed.values.page !== undefined || parsed.values.targets)) ||
+    (parsed.values.targets &&
+      (parsed.values.environment !== undefined ||
+        parsed.values.project !== undefined ||
+        parsed.values.page !== undefined))
+  ) {
     writeInvalidArguments(stderr, MAINTAIN_INVALID_ARGUMENTS_DETAIL);
     return 2;
   }
@@ -2089,21 +2110,23 @@ async function runMaintainIndex(options) {
   // to send one otherwise.
   return runMaintainRequest(
     options,
-    parsed.values.staging,
+    parsed.values,
     async (fetchFunction, context) => {
       const account = await readAccount({
         origin: context.apiUrl,
         fetchFunction,
         createRequestSignal: options.createRequestSignal,
       });
+      const request = {
+        context,
+        environment: context.environment,
+        fetchFunction,
+        createRequestSignal: options.createRequestSignal,
+      };
       return {
-        output: await listMaintenanceItems({
-          context,
-          environment,
-          page,
-          fetchFunction,
-          createRequestSignal: options.createRequestSignal,
-        }),
+        output: parsed.values.summary
+          ? await summarizeMaintenanceItems(request)
+          : await listMaintenanceItems({ ...request, page }),
         notes: account.reports === "on" ? [MAINTAIN_REPORTS_ON_LINE] : [],
       };
     },
@@ -2118,6 +2141,7 @@ async function runMaintainShow(options) {
       args: [...argv],
       options: {
         environment: { type: "string" },
+        project: { type: "string" },
         staging: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
@@ -2150,11 +2174,11 @@ async function runMaintainShow(options) {
 
   return runMaintainRequest(
     options,
-    parsed.values.staging,
+    parsed.values,
     async (fetchFunction, context) => ({
       output: await showMaintenanceItem({
         context,
-        environment,
+        environment: context.environment,
         itemId,
         fetchFunction,
         createRequestSignal: options.createRequestSignal,
@@ -2174,6 +2198,7 @@ async function runMaintainResolve(options) {
         cause: { type: "string" },
         detail: { type: "string" },
         environment: { type: "string" },
+        project: { type: "string" },
         staging: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
@@ -2210,11 +2235,11 @@ async function runMaintainResolve(options) {
 
   return runMaintainRequest(
     options,
-    parsed.values.staging,
+    parsed.values,
     async (fetchFunction, context) => ({
       output: await resolveMaintenanceItem({
         context,
-        environment,
+        environment: context.environment,
         itemId,
         reason,
         cause,
@@ -2235,6 +2260,7 @@ async function runMaintainDefer(options) {
       options: {
         until: { type: "string" },
         environment: { type: "string" },
+        project: { type: "string" },
         staging: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
@@ -2270,11 +2296,11 @@ async function runMaintainDefer(options) {
 
   return runMaintainRequest(
     options,
-    parsed.values.staging,
+    parsed.values,
     async (fetchFunction, context) => ({
       output: await deferMaintenanceItem({
         context,
-        environment,
+        environment: context.environment,
         itemId,
         until,
         fetchFunction,
@@ -2293,6 +2319,7 @@ async function runMaintainAskOwner(options) {
       options: {
         question: { type: "string" },
         environment: { type: "string" },
+        project: { type: "string" },
         staging: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
@@ -2328,11 +2355,11 @@ async function runMaintainAskOwner(options) {
 
   return runMaintainRequest(
     options,
-    parsed.values.staging,
+    parsed.values,
     async (fetchFunction, context) => ({
       output: await askMaintenanceOwner({
         context,
-        environment,
+        environment: context.environment,
         itemId,
         question,
         fetchFunction,
@@ -2348,10 +2375,11 @@ async function runMaintainAskOwner(options) {
  * says the Project came from the application's files.
  *
  * @param {MaintainCommandOptions} options
- * @param {boolean | undefined} stagingOption
- * @param {(fetchFunction: typeof globalThis.fetch, context: import("./commands/maintain.js").MaintainContext) => Promise<{output: unknown, notes?: readonly string[]}>} send
+ * @param {{staging?:boolean, project?:string, environment?:string,targets?:boolean}} selection
+ * @param {(fetchFunction: typeof globalThis.fetch, context: import("./commands/maintain.js").MaintainContext & {environment:string}) => Promise<{output: unknown, notes?: readonly string[]}>} send
  */
-async function runMaintainRequest(options, stagingOption, send) {
+async function runMaintainRequest(options, selection, send) {
+  const stagingOption = selection.staging;
   const { stdout, stderr } = options;
   try {
     const authentication = authenticateApiCommand({
@@ -2366,18 +2394,41 @@ async function runMaintainRequest(options, stagingOption, send) {
       writeAuthenticationRequired(stderr);
       return 1;
     }
-    const context = readMaintainContext({
-      cwd: options.cwd,
-      fileSystem: options.planStateFileSystem,
-      selectOrigin: () =>
-        resolveLoginOrigin({
-          apiUrl: options.apiUrl,
-          staging: options.staging || stagingOption,
-        }),
-    });
-    const { output, notes = [] } = await options.service.settle(
-      send(authentication.fetchFunction, context),
-    );
+    const selectOrigin = () =>
+      resolveLoginOrigin({
+        apiUrl: options.apiUrl,
+        staging: options.staging || stagingOption,
+      });
+    const discovery = {
+      fetchFunction: authentication.fetchFunction,
+      createRequestSignal: options.createRequestSignal,
+    };
+    if (selection.targets) {
+      const targets = await options.service.settle(
+        maintenanceTargets({ apiUrl: selectOrigin(), ...discovery }),
+      );
+      writeJson(stdout, { targets });
+      return 0;
+    }
+    const work = async () => {
+      const context = await readMaintainContext({
+        ...discovery,
+        project: selection.project,
+        environment: selection.environment,
+        cwd: options.cwd,
+        fileSystem: options.planStateFileSystem,
+        selectOrigin,
+      });
+      return {
+        context,
+        ...(await send(authentication.fetchFunction, context)),
+      };
+    };
+    const {
+      context,
+      output,
+      notes = [],
+    } = await options.service.settle(work());
     writeJson(stdout, output);
     const lines = [
       ...(context.fromApplication
@@ -2407,7 +2458,7 @@ async function runMaintainRequest(options, stagingOption, send) {
     if (error instanceof PlanStateLocalError) {
       writeJson(stderr, {
         error: "local_input_unreadable",
-        detail: MAINTAIN_LOCAL_INPUT_UNREADABLE_DETAIL,
+        detail: error.message,
       });
       return 1;
     }
@@ -2420,6 +2471,14 @@ async function runMaintainRequest(options, stagingOption, send) {
       return 1;
     }
 
+    if (error instanceof MaintenanceTargetRequired) {
+      writeJson(stderr, {
+        error: "maintenance_target_required",
+        detail: error.message,
+        targets: error.targets,
+      });
+      return 1;
+    }
     if (error instanceof MaintainRejectedError) {
       if (isAuthenticationProblem(error.status, error.response)) {
         writeAuthenticationRequired(stderr, error.status, error.response);
