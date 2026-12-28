@@ -326,6 +326,7 @@ test("the summary groups by package and manifest across pages without repeating 
     severity: "warning",
     observation: {
       ...observation,
+      url: "https://github.com/acme/app/security/dependabot/2",
       dependency: { ...dependency, advisory: "GHSA-bbbb-cccc-dddd" },
     },
   });
@@ -336,14 +337,28 @@ test("the summary groups by package and manifest across pages without repeating 
       dependency: { ...dependency, manifest: "sub/package-lock.json" },
     },
   });
+  const unknown = summaryBody({
+    id: "3f2c9a4e-8d1b-4c7a-9e5f-0a1b2c3d4e5b",
+    severity: "info",
+    observation: {
+      ...observation,
+      dependency: { ...dependency, manifest: null },
+    },
+  });
+  const urgent = summaryBody({
+    id: "3f2c9a4e-8d1b-4c7a-9e5f-0a1b2c3d4e5c",
+    severity: "fatal",
+  });
   /** @type {FetchCall[]} */
   const calls = [];
   const result = await invoke(["maintain", "--summary"], {
     cwd: projectDirectory(t),
     fetchFunction: sequenceFetch(
       [
-        jsonResponse(indexBody({ items: [alert, other], next_page: 2 })),
-        jsonResponse(indexBody({ items: [other, second] })),
+        jsonResponse(
+          indexBody({ items: [urgent, alert, other], next_page: 2 }),
+        ),
+        jsonResponse(indexBody({ items: [other, second, unknown] })),
       ],
       calls,
     ),
@@ -354,16 +369,25 @@ test("the summary groups by package and manifest across pages without repeating 
     "observations",
   );
   const output = JSON.parse(result.stdout);
-  assert.equal(output.total, 3);
-  assert.equal(output.groups.length, 2);
-  assert.equal(output.groups[0].severity, "error");
-  assert.equal(output.groups[0].count, 2);
+  assert.equal(output.total, 5);
+  assert.equal(output.groups.length, 4);
+  const [error, root, sub, missing] = output.groups;
+  assert.deepEqual(error.items, [urgent]);
+  assert.equal(root.severity, "error");
+  assert.equal(root.count, 2);
   assert.deepEqual(
-    output.groups[0].items.map((/** @type {{id:string}} */ item) => item.id),
+    root.items.map((/** @type {{id:string}} */ item) => item.id),
     [ITEM_ID, OTHER_ITEM_ID],
   );
-  assert.equal(output.groups[0].items[1].advisory, "GHSA-bbbb-cccc-dddd");
-  assert.equal(output.groups[1].manifest, "sub/package-lock.json");
+  assert.equal(root.items[1].advisory, "GHSA-bbbb-cccc-dddd");
+  assert.equal(root.items[1].severity, "warning");
+  assert.equal(
+    root.items[1].url,
+    "https://github.com/acme/app/security/dependabot/2",
+  );
+  assert.equal(sub.manifest, "sub/package-lock.json");
+  assert.equal(missing.manifest, null);
+  assert.equal(missing.items[0].id, unknown.id);
 });
 
 test("targets lists the selected origin and rejects malformed results", async (t) => {
